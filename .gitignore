@@ -1,0 +1,27 @@
+# Python / environments (the project uses the conda env from environment.yml)
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+
+# Secrets (none today; keep it that way)
+.env
+.env.*
+
+# Local backups made before git existed
+.backup/
+
+# Data: built by scripts/ from AmazonQAC and the Claude Batch API (see README); not versioned.
+data/
+
+# Runs: adapters, checkpoints, slates, scores (~12 GB).
+runs/
+
+# Logs of training / generation jobs
+logs/
+
+# LaTeX build output (report/main.pdf IS versioned) and pre-git paper snapshots
+report/*.aux
+report/*.log
+report/*.out
+report/main_v*.tex

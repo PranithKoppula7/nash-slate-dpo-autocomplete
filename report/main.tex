@@ -1,0 +1,869 @@
+% Results write-up for Slate-DPO (draft), NeurIPS 2025 style in preprint mode (like the proposal, main.pdf).
+% Built from main.pdf (the proposal); the setup changed during the project and this text reflects what was run:
+%   AmazonQAC (real traffic) instead of Qulac/ClariQ/MIMICS, Sonnet-labelled meanings as the oracle (Method C),
+%   a self-distilled slate SFT model as pi_ref, and an SFT (NLL) term in the Slate-DPO loss.
+% Every number comes from runs/*/scores_amazon_test_*.json (score.py) unless a comment says otherwise.
+% Compile (from report/): tectonic -X compile main.tex   (or pdflatex main && pdflatex main)
+% Style options: [preprint] = non-anonymous "Preprint. Under review."; no option = anonymous submission;
+%                [final] = camera-ready.
+
+\documentclass{article}
+\PassOptionsToPackage{numbers,sort&compress}{natbib}   % numbered [1] citations, as in the proposal
+\usepackage[preprint]{neurips_2025}   % sets page layout and Times fonts, loads natbib
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage[colorlinks,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+\usepackage{url}
+\usepackage{enumitem}
+\usepackage{float}            % [H]: keep appendix tables inside their own section
+\usepackage{pgfplots}          % fig:scaling, drawn from figs/scaling_sonnet.dat (scripts/report_numbers.py)
+\pgfplotsset{compat=1.18}
+\usepgfplotslibrary{groupplots}  % fig:curves (figs/training_curves.tex, scripts/training_curves.py)
+\newcommand{\scalingdat}{figs/scaling_sonnet.dat}
+
+\newcommand{\sr}{S-Recall@0.5}
+\newcommand{\sig}{$^{\ast}$}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\DeclareMathOperator*{\argmax}{arg\,max}
+
+\title{Pluralistic Prefix Alignment:\\
+Nash Slate Preference Optimization for Ambiguous Search Autocomplete}
+\author{%
+  Pranith Koppula\\
+  Stanford University\\
+  \texttt{pranith@stanford.edu}
+}
+
+\begin{document}
+\maketitle
+
+% =====================================================================================================
+\begin{abstract}
+When a user types an ambiguous prefix like ``eclipse'', an autocomplete system has to show a small set of
+suggestions that covers the different things the user could mean. Standard preference optimization (DPO) pools
+comparisons across all users, which means the learned reward is an average over intents, and sampling four
+suggestions from the resulting policy tends to give four paraphrases of the most popular intent. We propose
+\emph{Slate-DPO}, which treats the whole four-item dropdown as a single action and builds preference pairs using set
+rewards from social choice, a utilitarian reward (the weighted sum of best matches over intents) and a Nash social
+welfare reward. Since the true intents behind a prefix are not observed in practice, we compare two ways of inferring
+them offline (clustering sampled completions, and asking an LLM to brainstorm intents) against an oracle that uses
+meanings labelled from real search traffic. We evaluate on 284 held-out ambiguous prefixes from AmazonQAC with
+position-free coverage metrics and a blind LLM judge. Slate-DPO with clustering intents raises intent coverage
+(\sr) from 0.333 for SFT to 0.406 (+0.073, a 22\% relative gain), beats pairwise BTL-DPO (+18\%), DivPO (+16\%)
+and its own reference policy (+14\%), and cuts the clone rate by 30\% relative to SFT, with hyperparameters chosen
+on a separate validation split. At the default setting, 3.2K preference pairs (13$\times$ fewer than DivPO) match
+training on all 14K. Brainstormed and oracle intents raise precision but not
+coverage, and the two rewards tie. A small reranker judge, which credits short generic suggestions, would have rated
+DivPO as tied with Slate-DPO.
+\end{abstract}
+
+% =====================================================================================================
+\section{Introduction}
+% Anchored on the proposal (main.pdf, Overview & Motivation); updated to what was run.
+
+Search autocomplete is one of the most used ranking systems on the web, and a lot of the prefixes people type are
+underspecified~\cite{cai2016survey,mitra2015rare}. A prefix like ``eclipse'' could mean the IDE, the solar event, the
+car, or the Twilight movie. The dropdown only has room for a few suggestions, so the system has to decide which
+intents to cover. We define a \emph{slate} as the list of suggestions shown. LLMs are now strong enough to generate
+these suggestions directly, and the natural way to align them is RLHF or
+DPO~\cite{christiano2017deep,ouyang2022training,rafailov2023direct}.
+
+The problem is that these methods assume a single reward shared by everyone. When comparisons for an ambiguous
+prefix come from users with different intents, the Bradley--Terry model fits something close to an average over
+intents~\cite{siththaranjan2023distributional}, and the KL-regularized optimum puts more and more mass on the single
+best completion under that average as $\beta$ shrinks. If we then sample four suggestions from that policy we get
+four versions of the majority intent and nothing for anyone else. It is a concrete, measurable version of the
+diversity loss reported after RLHF~\cite{kirk2023understanding}, and it is a pluralistic alignment problem in the
+sense of Sorensen et al.~\cite{sorensen2024roadmap}: the system should serve a distribution of users, not the
+average one.
+
+We think the fix is to stop scoring single completions and instead score the slate. If the reward is defined over
+the set of four suggestions, a second copy of an already covered intent is worth nothing, and preference pairs
+naturally favor slates that spread out. The open question is where the intents come from, since at training time
+we only see the prefix $x$. Our contributions are:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Slate-DPO with social choice rewards.} We apply DPO to the full four-line slate, on top of a self-distilled slate SFT model, and build pairs with
+        two set rewards, a utilitarian reward and a Nash social welfare reward. DPO on slates needs a likelihood
+        anchor (an SFT term on the chosen slate) to avoid degenerate solutions, and about 3K pairs give the full gain.
+  \item \textbf{Learning intents without labels.} We compare two unsupervised ways of inferring latent intents offline
+        (clustering sampled completions, and LLM intent brainstorming in the RLAIF
+        style~\cite{bai2022constitutional,lee2023rlaif}) against an oracle labelled from real traffic. Clustering is
+        enough: the others match its coverage and only raise precision.
+  \item \textbf{Position-free evaluation.} Instead of logged clicks, we evaluate on 724 held-out AmazonQAC prefixes
+        whose meanings and traffic shares are labelled from real searches, with subtopic recall, all-intent coverage
+        and clone rate under a blind LLM judge, along with a clean demonstration of diversity collapse in standard
+        DPO. Small reranker judges credit short generic suggestions, which can hide differences between methods.
+\end{itemize}
+
+% =====================================================================================================
+\section{Related work}
+% Anchored on the proposal's Literature Review.
+
+\paragraph{Preference learning with hidden context.} Siththaranjan et al.~\cite{siththaranjan2023distributional}
+show that when annotators differ in ways the model cannot see, BTL reward learning implicitly aggregates them like
+a Borda count, and propose distributional preference learning to recover the spread.
+MaxMin-RLHF~\cite{chakraborty2024maxmin} learns a mixture of rewards and optimizes for the worst-off group. Both work
+at the level of a single response. We instead keep a single policy and move the aggregation into the reward over
+the slate, which fits autocomplete well since we want at least one suggestion to be right for each user.
+
+\paragraph{Diversity in preference optimization.} DivPO~\cite{lanchantin2025diverse} picks chosen responses that are
+both high quality and rare within a sampled pool, which improves diversity across independent samples. It still
+trains on single completions, so nothing forces four samples from the same prompt to cover different intents. We
+use DivPO as a baseline. MMR~\cite{carbonell1998mmr} is the standard inference-time alternative, but it needs many
+samples per query, which is expensive for autocomplete that has to run on every keystroke. Our SFT anchor follows
+RPO~\cite{pang2024iterative}, which adds an NLL term on the chosen response to DPO.
+
+\paragraph{Slates and clicks.} SlateQ~\cite{ie2019slateq} decomposes slate value for RL recommenders. Click logs are
+known to be heavily position biased~\cite{joachims2017unbiased}, which is why we take intent weights from the searches
+users finally ran in AmazonQAC~\cite{everaert2024amazonqac}, not from click rates.
+
+% =====================================================================================================
+\section{Method}
+\label{sec:method}
+
+\subsection{Setup}
+Let $x$ be a prefix. Behind $x$ is a set of intents (meanings) $\Theta(x)=\{\theta_1,\dots,\theta_M\}$ with
+prior $w_m=P(\theta_m\mid x)$. A policy outputs a slate of $K=4$ suggestions $S=\{y_1,\dots,y_4\}$. For a user
+with intent $\theta_m$, $r(x,y;\theta_m)\in[0,1]$ measures how well suggestion $y$ matches that intent. A
+four-item dropdown is small enough that users scan it as a set, so we drop position discounts: a user is
+satisfied if any suggestion matches,
+\begin{equation}
+  u_m(S) = \max_{k} r(x, y_k; \theta_m).
+\end{equation}
+
+\subsection{Why pairwise DPO collapses}
+\label{sec:collapse-theory}
+In standard DPO the comparisons $y_w\succ y_l\mid x$ come from the whole population behind $x$. To first
+order the learned reward is the intent-averaged $\bar r(x,y)=\sum_m w_m\, r(x,y;\theta_m)$, and the
+KL-regularized optimum is $\pi^*(y\mid x)\propto\pi_{\text{ref}}(y\mid x)\exp(\bar r(x,y)/\beta)$. As
+$\beta\to 0$ this concentrates on $\argmax_y \bar r(x,y)$, a completion of the majority intent, and four
+independent samples become near duplicates of it.
+
+\subsection{Set rewards from social choice}
+We score a whole slate with one of two rewards. The \emph{utilitarian} reward is
+\begin{equation}
+  R_{\text{util}}(x,S)=\sum_{m=1}^{M} w_m\, u_m(S).
+\end{equation}
+A clone of an already covered intent adds nothing, but a large $w_1$ can still dominate. The \emph{Nash social
+welfare} reward takes a log first,
+\begin{equation}
+  R_{\text{Nash}}(x,S)=\sum_{m=1}^{M} w_m \log\bigl(\epsilon+u_m(S)\bigr),\qquad \epsilon=10^{-3},
+\end{equation}
+so leaving any intent at zero costs $w_m\log\epsilon\approx-6.9\,w_m$, and Nash strongly prefers slates where
+every intent gets something.
+
+\subsection{Slate-DPO}
+\label{sec:slate-dpo}
+
+Slate-DPO has two stages: a slate SFT model that learns to output four-line slates, then DPO on slate preference
+pairs with that model as $\pi_{\text{ref}}$.
+
+\paragraph{Stage 1: slate SFT ($\pi_{\text{ref}}$).} Our single-item SFT model ignores a ``suggest 4'' prompt, so we
+train a \emph{slate SFT} model by self-distillation on four independent SFT samples joined as a four-line string. It
+does ``SFT + sample 4'' in one decode, so anything Slate-DPO gains on top of it comes from the preference step.
+
+\paragraph{Stage 2: preference pairs and DPO.} The candidate pool for each training prefix is $N=32$ samples from
+the single-item SFT model at $T=1$. Only samples that start with the prefix and have embedding cosine $\ge0.6$ to some logged search for $x$
+may enter a slate.
+
+\paragraph{Intent match score for building pairs.} To build pairs we need $r(x,y;\theta)$ for each pool sample and
+inferred intent. We use the embedding cosine $c$ (Qwen3-Embedding-0.6B~\cite{zhang2025qwen3}), rescaled to $[0,1]$:
+$c\le0.5$ (a different thing) maps to 0, $c\ge0.85$ (the same thing) to 1, linear in between. Evaluation uses a
+separate LLM judge (\S\ref{sec:eval}), so the model is not trained and scored by the same scorer.
+
+\paragraph{Winning and losing slates.} The winning slate $S_w$ greedily adds the pool sample that raises $R$
+the most, four times. We use three kinds of losing slate:
+(i) \emph{clone}: the four highest-quality samples of the largest intent, which is the collapse that pairwise
+DPO produces; (ii) \emph{cover2} and (iii) \emph{cover3}: greedy slates restricted to the two or three largest
+intents. These are harder negatives, so the model learns more than ``avoid exact duplicates''. A pair is kept
+only if $R(S_w)-R(S_l)$ exceeds a margin: 0.1 for Nash, and 0.06 for util, chosen so that both objectives give
+the same number of pairs. Items are shuffled within each slate so that order carries no signal.
+
+\paragraph{Loss.} DPO on the four-line slate string, plus an NLL term on the chosen slate (as in
+RPO~\cite{pang2024iterative}):
+\begin{equation}
+  \mathcal{L}=-\mathbb{E}\Bigl[\log\sigma\Bigl(\beta\log\tfrac{\pi_\phi(S_w\mid x)}{\pi_{\text{ref}}(S_w\mid x)}
+  -\beta\log\tfrac{\pi_\phi(S_l\mid x)}{\pi_{\text{ref}}(S_l\mid x)}\Bigr)\Bigr]
+  +\lambda\,\mathbb{E}\bigl[-\log\pi_\phi(S_w\mid x)\bigr].
+\end{equation}
+\S\ref{sec:sft-term} shows that $\lambda=0$ fails on slates. At inference we greedily decode one slate, so
+there is no extra sampling or reranking cost.
+
+\subsection{Where do the intents come from?}
+\label{sec:intents}
+At training time we only observe $x$. We compare three sources of $\hat\Theta(x)$ for building pairs.
+
+\paragraph{Method A: clustering intents (unsupervised).} We embed the distinct valid pool samples and run weighted
+K-medoids with $M=4$, where each string's weight is how many of the 32 samples it was, and the
+initialization is a deterministic farthest-point one. The medoids are the intents, $\hat w_m$ is the cluster's share of samples, and $r$ compares a
+sample to a medoid with the anchors above.
+
+\paragraph{Method B: LLM intents (RLAIF-style~\cite{bai2022constitutional,lee2023rlaif}).}
+Qwen2.5-7B-Instruct (4-bit) lists four meanings of the prefix, each as a completed search plus a short
+description. Weights are uniform, since the LLM cannot know how often each meaning is searched. After filtering
+(Appendix~\ref{app:methodB}), $r$ compares a sample to the text ``search: description''.
+
+\paragraph{Method C: oracle.} Real meanings with traffic weights, labelled exactly as for the evaluation set
+(\S\ref{sec:data}); $r$ is the calibrated maximum cosine between a sample and a meaning's member searches. C knows
+what A and B have to guess, so it serves as an upper bound for them.
+
+% =====================================================================================================
+\section{Experimental setup}
+\label{sec:setup}
+
+\subsection{Data}
+\label{sec:data}
+
+\paragraph{AmazonQAC.} We use shard 0 of AmazonQAC~\cite{everaert2024amazonqac}, which records the prefixes a
+user typed and the search they finally ran. We keep lower-cased prefixes of 3--20 characters with at least 20
+searches that strictly extend them, one vote per (session, prefix), and split prefixes 95/2.5/2.5 by a hash of
+their first four characters, so ``barb'' and ``barbi'' never fall into different splits.
+
+\paragraph{Held-out evaluation set.} From the test split we sample 724 prefixes with at least 100 searches,
+stratified by length (3--5 characters: 300; 6--9: 284; 10+: 140) with a cap on prefixes per four-character
+group. Claude Sonnet groups each prefix's top-30 logged searches into meanings, separating different meanings
+(``barb'' $\to$ Barbie / barbell / barber) from variants of one product. An intent's weight is its traffic share;
+meanings under 5\% are dropped and the rest renormalized.
+A prefix is \emph{ambiguous} if the labeller says so, at least two meanings have $\ge5\%$ of traffic, and
+the non-majority meanings together have $\ge12\%$. This gives three sets:
+\textbf{ambiguous} (284 prefixes, our main set), \textbf{ambiguous\_clean} (257: drops 3-character prefixes
+whose children can appear in training), and \textbf{all} (724, where most prefixes have a single meaning).
+\textbf{Validation:} the same procedure on the dev split (no four-character group shared with test or training)
+gives 750 prefixes, 282 ambiguous, used only to choose hyperparameters; its labels were not hand-checked.
+All labels were checked by a human annotator.
+
+\paragraph{Training prefixes.} Every preference method uses the same 12{,}500 train and 500 dev prefixes,
+sampled from the train split among prefixes with at least 50 searches.
+
+\subsection{Models and training}
+All models are Qwen2.5-1.5B-Instruct~\cite{qwen2025qwen25} with 4-bit QLoRA~\cite{dettmers2023qlora} (LoRA rank 16,
+$\alpha=32$, all linear layers, bf16 compute), trained with TRL on one 16\,GB RTX 4080.
+
+\paragraph{Single-item SFT.} 500K (prefix, search) examples, 20 per prefix for 25K training prefixes, each
+search drawn in proportion to its count. One epoch, batch 64, learning rate $2\times10^{-4}$, cosine schedule.
+
+\paragraph{Slate SFT ($\pi_{\text{ref}}$ of Slate-DPO).} Continues the SFT adapter on 100K self-distilled slates
+(the 32-sample pool cut into 8 slates per prefix) for one epoch, learning rate $10^{-4}$.
+
+\paragraph{Preference training.} Every DPO variant uses batch 32 pairs, learning rate $5\times10^{-5}$
+($5\times10^{-6}$ did not learn with LoRA), a cosine schedule with 10\% warm-up, and $\pi_{\text{ref}}$ equal to the
+model it starts from. Slate-DPO's $\beta$, $\lambda$ and BTL-DPO's $\beta$ are chosen on the validation split
+(\S\ref{sec:sweep}): the main results use $\beta=0.05$, $\lambda=1$; ablations use the a-priori default $\beta=0.1$,
+$\lambda=1$.
+
+\paragraph{Baselines.}
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Base}: Qwen2.5-1.5B-Instruct, prompted, four samples.
+  \item \textbf{SFT + sample 4}: the single-item SFT model, four independent samples at $T=1$.
+  \item \textbf{BTL-DPO + sample 4}, $\beta\in\{0.5,0.25,0.1,0.05\}$ (0.5 best on validation): 50K pairs of logged searches, labels sampled
+        from Bradley--Terry with reward $\log(\text{count})$, i.e.\ a shopper drawn from everyone who typed $x$
+        picks $y_i$ with probability $c_i/(c_i+c_j)$, the population-averaged comparison of
+        \S\ref{sec:collapse-theory}.
+  \item \textbf{DivPO + sample 4}~\cite{lanchantin2025diverse}, $\beta=0.5$ (as BTL): from the same SFT pool, chosen = most
+        diverse sample in the top 30\% of reward (max cosine to a logged search), rejected = least diverse in the
+        bottom 30\%. 42K pairs.
+  \item \textbf{Slate SFT}: one greedy slate from $\pi_{\text{ref}}$, the direct control for Slate-DPO.
+\end{itemize}
+Slate-DPO~A trains on 14.2K pairs from 8.9K prefixes for 443 steps, against 50K pairs (1{,}563 steps) for
+BTL-DPO and 42K (1{,}315 steps) for DivPO; Table~\ref{tab:pairs} (Appendix~\ref{app:extra}) lists every
+preference set.
+
+\subsection{Evaluation}
+\label{sec:eval}
+\paragraph{Judge.} Claude Sonnet decides which meaning, if any, each suggestion serves. For each eval prefix it
+gets the prefix, its meanings with three example searches each, and every distinct suggestion any model made for
+it, shuffled and unattributed, so each suggestion is judged blind and once. It returns the meaning a shopper who
+clicks it most likely has (or none), and whether it is \emph{specific} to that meaning. We set $r=1$ for the
+assigned meaning and 0 otherwise; a strict variant also needs ``specific'' (\S\ref{sec:judges}). Suggestions that
+do not start with the prefix get $r=0$. Judging all models cost under \$4 with the Batch API.
+
+We first used Qwen3-Reranker-0.6B~\cite{zhang2025qwen3} as the judge (each suggestion counted only for its
+best-scoring meaning, threshold 0.5). We replaced it because it rewards \emph{stubs}, suggestions that barely
+extend the prefix (``st john'' $\to$ ``st johns''): it matches 71\% of stubs to some meaning, against 46\% for
+Sonnet. \S\ref{sec:judges} compares the judges, including against human labels.
+
+\paragraph{Metrics.} Per slate: \textbf{S-Recall}~\cite{zhai2003beyond}, the fraction of intents covered by some
+suggestion (our main metric); \textbf{weighted coverage}, $\sum_m w_m u_m$, which weights intents by traffic;
+\textbf{all covered}, whether every intent is covered ($\min_m u_m$); \textbf{Precision}, the fraction of
+suggestions that serve some intent; \textbf{clone rate}, the fraction of pairs of valid suggestions that serve the same intent;
+and \textbf{valid}, the fraction of suggestions that extend the prefix. Differences come with 95\% paired bootstrap
+intervals over prefixes ($^{\ast}$: excludes 0). Single-item models are sampled four times at $T=1$; slate models
+decode one slate greedily.
+
+% =====================================================================================================
+\section{Results}
+\label{sec:results}
+
+\subsection{Main results}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3.3pt}
+\begin{tabular}{lcccccccc|c}
+\toprule
+& \multicolumn{8}{c|}{\textbf{ambiguous} ($n=284$)} & \textbf{all} \\
+Model & S-R & Wtd. & All cov. & Prec & Clone$\downarrow$ & Valid & Len & \emph{S-R (0.6B)} & S-R \\
+\midrule
+Base (prompted)        & .069 & .098 & .000 & .074 & .198 & .200 & 73.9 & \emph{.133} & .185 \\
+SFT + sample 4         & .333 & .387 & .035 & .560 & .313 & .930 & 22.2 & \emph{.367} & .640 \\
+BTL-DPO ($\beta$=0.5)  & .345 & .426 & .035 & .576 & .346 & .889 & 19.4 & \emph{.394} & .653 \\
+DivPO ($\beta$=0.5)    & .349 & .412 & .028 & \textbf{.658} & .403 & \textbf{.983} & 15.4 & \emph{.459} & .677 \\
+Slate SFT ($\pi_{\text{ref}}$) & .355 & .431 & .032 & .619 & .372 & .934 & 22.9 & \emph{.405} & .666 \\
+\midrule
+Slate-DPO A (clustering intents) & .406 & .472 & .049 & .570 & \textbf{.219} & .938 & 19.6 & \emph{.458} & .702 \\
+Slate-DPO B (LLM intents)$^\dagger$ & \textbf{.421} & \textbf{.494} & \textbf{.063} & .626 & .290 & .944 & 18.0 & \emph{.475} & \textbf{.709} \\
+\bottomrule
+\end{tabular}
+\caption{Held-out test prefixes, Sonnet judge; bold = best fine-tuned. Slate-DPO uses the Nash reward; A has the
+validation-chosen $\beta=0.05$; $^\dagger$B only the default $\beta=0.1$, where A scores .422 (\S\ref{sec:abc}). S-R = S-Recall; Wtd. = traffic-weighted coverage;
+All cov. = share of prefixes with every intent covered; Len = mean suggestion length in characters. S-R (0.6B)
+is the same slates under the Qwen3-Reranker-0.6B judge (threshold 0.5), shown for reference
+(\S\ref{sec:judges}). Every model except Base is Qwen2.5-1.5B with QLoRA. The ambiguous\_clean subset ($n=257$)
+gives the same ranking (A: .416, B: .434, slate SFT: .366, DivPO: .362, SFT: .342).}
+\label{tab:main}
+\end{table}
+
+Table~\ref{tab:main} gives the main comparison. Fine-tuning matters most: the base model mostly answers in
+chat style (20\% valid). Among fine-tuned models, Slate-DPO~A (clustering intents) has the highest coverage on ambiguous prefixes,
+with \sr\ $+0.073$ over SFT (95\% CI [0.047, 0.100]), $+0.061$ [0.035, 0.087] over the best BTL-DPO, $+0.057$
+[0.030, 0.084] over DivPO and $+0.050$ [0.031, 0.070] over its own reference policy (Table~\ref{tab:paired} in
+Appendix~\ref{app:extra} has the other metrics), and the lowest clone rate (0.219) of the fine-tuned models.
+Because the slate SFT model was distilled from SFT samples, the $+0.050$ over slate SFT isolates the preference
+step. On the validation split the same comparisons give $+0.042$ to $+0.072$, all significant. The baselines
+are close to each other: BTL-DPO, DivPO and slate SFT all sit within 0.022 of SFT. DivPO has the highest
+precision (0.658), but the extra hits mostly land on meanings that are already covered (\S\ref{sec:mechanism}). On the full set, where most
+prefixes have one meaning, both Slate-DPO models also lead (0.702 and 0.709 vs.\ 0.677 for DivPO), so Slate-DPO
+does not lose anything on unambiguous prefixes. A Slate-DPO model also has the highest \sr\ in every
+prefix-length bucket (Table~\ref{tab:length}, Appendix~\ref{app:extra}).
+
+
+\subsection{Clone collapse in pairwise DPO}
+\label{sec:btl}
+
+
+Table~\ref{tab:btl} (Appendix~\ref{app:extra}) reproduces the collapse predicted in \S\ref{sec:collapse-theory}. As $\beta$ goes from
+0.5 to 0.05, the clone rate (computed over valid suggestions only) rises monotonically from 0.346 to 0.498 and
+\sr\ falls by 0.107 (95\% CI [0.080, 0.134]). Head queries repeat within a slate (``tv stand'' four times),
+strings get shorter, and at $\beta\le0.1$ the model drifts off the prefix (``kosm'' $\to$ ``kosher salt'').
+The learned reward is the same at every $\beta$ (dev accuracy 0.65--0.68); only the size of the policy shift
+changes, roughly as $1/\beta$. The best setting ($\beta=0.5$) is not significantly different from SFT
+(\sr\ $+0.012$, CI [$-0.011$, 0.035]).
+
+\subsection{How the gains arise: spread vs.\ hits}
+\label{sec:mechanism}
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lccccc}
+\toprule
+& Hits / slate & Intents per hit & Clone$\downarrow$ & Len & Stubs \\
+\midrule
+SFT + sample 4        & 2.24 & .51 & .313 & 22.2 & 8\% \\
+BTL-DPO ($\beta$=0.5) & 2.30 & .52 & .346 & 19.4 & 15\% \\
+DivPO                 & \textbf{2.63} & .45 & .403 & 15.4 & 33\% \\
+Slate SFT             & 2.48 & .50 & .372 & 22.9 & 5\% \\
+Slate-DPO A (clustering intents) & 2.28 & \textbf{.62} & \textbf{.219} & 19.6 & 15\% \\
+Slate-DPO B (LLM intents)$^\dagger$ & 2.50 & .58 & .290 & 18.0 & 16\% \\
+\bottomrule
+\end{tabular}
+\caption{Sonnet judge. Hits = valid suggestions assigned to some intent. Intents per hit = distinct intents
+those hits cover, divided by the number of hits (pooled over prefixes; 1 means no two hits share an intent).
+Stubs = valid suggestions that add at most 4 characters to the prefix.}
+\label{tab:mechanism}
+\end{table}
+
+\sr\ can rise in two ways: more suggestions match \emph{some} intent, or the matching suggestions cover
+\emph{different} intents. Table~\ref{tab:mechanism} separates the two. DivPO gains only through hits: 2.63 of
+its four suggestions serve an intent, against 2.24 for SFT, but each hit covers fewer new intents than SFT's do
+(0.45 vs.\ 0.51), so its coverage barely moves. Slate-DPO does the opposite: hit count stays at SFT's level
+(2.28), and the intents-per-hit ratio rises from 0.51 to 0.62: the set reward spends the four slots on
+different meanings rather than making every slot a safe hit.
+
+One in three of DivPO's suggestions is a \emph{stub} (``15m'' $\to$ ``15min''), against 8\% for SFT and 15\% for
+Slate-DPO~A; its training pairs have similar lengths, so the shrinkage comes from DPO itself.
+
+\subsection{Judge robustness}
+\label{sec:judges}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccccc}
+\toprule
+& \multicolumn{2}{c}{Reranker 0.6B} & Reranker 4B & \multicolumn{3}{c}{Sonnet} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-4}\cmidrule(lr){5-7}
+\sr\ (ambiguous) & all & $\ge$5 chars & all & all & strict & $\ge$5 chars \\
+\midrule
+SFT + sample 4        & .367 & .335 & .376 & .333 & .252 & .324 \\
+BTL-DPO ($\beta$=0.5) & .394 & .333 & .383 & .345 & .259 & .311 \\
+DivPO                 & .459 & .324 & .432 & .349 & .234 & .283 \\
+Slate SFT             & .405 & .378 & .390 & .355 & .296 & .348 \\
+Slate-DPO A (clustering intents) & .458 & .386 & .458 & .406 & .315 & .360 \\
+Slate-DPO B (LLM intents)$^\dagger$ & \textbf{.475} & \textbf{.403} & \textbf{.474} & \textbf{.421} & \textbf{.330} & \textbf{.376} \\
+\midrule
+A $-$ DivPO           & $+.000$ & $+.062$\sig & $+.026$ & $+.057$\sig & $+.081$\sig & $+.077$\sig \\
+A $-$ slate SFT       & $+.054$\sig & $+.008$ & $+.068$\sig & $+.050$\sig & $+.018$\sig & $+.012$ \\
+\midrule
+Stubs matched to an intent & \multicolumn{2}{c}{71\%} & 75\% & \multicolumn{3}{c}{46\%} \\
+\bottomrule
+\end{tabular}
+\caption{The same slates under three judges. ``$\ge$5 chars'' counts suggestions that add fewer than five characters to
+the prefix (stubs) as misses; ``strict'' counts a suggestion only if Sonnet calls it specific to one meaning.
+Last row: share of all distinct stubs, over all nine models, that each judge matches to some intent.}
+\label{tab:judges}
+\end{table}
+
+Table~\ref{tab:judges} scores the same slates with three judges. Both rerankers match about three in four stubs
+to some intent; Sonnet matches fewer than half. A stub that barely extends the prefix is close to every meaning of
+it, so a similarity judge tends to credit it, though a shopper gains little from it. With the rerankers, DivPO's many stubs
+put its coverage level with Slate-DPO's (A $-$ DivPO $+0.000$ and $+0.026$, not significant). Once stubs stop
+counting, or with Sonnet as the judge, A leads DivPO by 0.06--0.08 everywhere.
+
+A's gain over slate SFT is less robust: with stubs counted as misses it shrinks to $+0.008$ (0.6B) and $+0.012$
+(Sonnet), both not significant, as A raises the stub rate from 5\% to 15\%; under the strict judge it is
+$+0.018$\sig.
+
+\paragraph{Human check.} A human annotator labelled 150 suggestions blind (75 stubs, 95 judge disagreements). Sonnet
+agrees with the human far more often than either reranker (Cohen's $\kappa$ 0.60 vs.\ 0.30 and 0.37). Where Sonnet and the
+0.6B reranker differ, the human sides with Sonnet 46 times and with the reranker 11 times, and on stubs the human
+says serve no meaning, the rerankers credit 45\% and 68\% against Sonnet's 18\%. Details: Appendix~\ref{app:judges}.
+
+% -----------------------------------------------------------------------------------------------------
+\subsection{Ablations}
+
+\subsubsection{The SFT term is necessary for slate DPO}
+\label{sec:sft-term}
+Plain DPO ($\lambda=0$) on Method~A's slates collapsed: within about 150 steps the chosen slate's
+log-likelihood fell from $-28$ to $-110$ nats (Figure~\ref{fig:curves}c), and items doubled in length and drifted off the prefix (\sr\ 0.270,
+valid 0.797). Its low clone rate (0.053) is a shortcut, since long off-prefix lines are trivially ``different''.
+With $\lambda=1$ the chosen log-likelihood stays between $-28$ and $-30$. Slate log-ratios sum over four lines,
+which plausibly makes this failure mode of DPO more severe than for single completions.
+
+\subsubsection{Sensitivity to \texorpdfstring{$\beta$ and $\lambda$}{beta and lambda}, and seeds}
+\label{sec:sweep}
+Around the default ($\beta=0.1$, $\lambda=1$) we try $\beta\in\{0.05,0.25\}$ and $\lambda\in\{0.5,2\}$ and pick by
+validation \sr\ (Table~\ref{tab:sweep}). All five lie within 0.015 on validation; the best, $\beta=0.05$, scores
+0.406 on test, 0.016 below the default, so choosing on test would have inflated the headline by that much. Every
+setting beats every baseline on both splits.
+
+\paragraph{Training randomness.} A second seed of the default changes \sr\ by $+0.001$ (CI [$-0.012$, 0.015]),
+and its gains over DivPO and slate SFT reproduce.
+
+\subsubsection{Nash vs.\ utilitarian reward}
+At the default $\beta$, $\lambda$ and the same number of pairs (14.2K), the utilitarian reward ties Nash
+(\sr\ 0.417 vs.\ 0.422, CI of the difference [$-0.019$, 0.009]), also on the smallest-weight intents. The two
+objectives pick different winning slates on only 33\% of training prefixes, so we find no sign that Nash's log helps
+minority meanings in practice.
+
+\subsubsection{Where intents come from: A vs.\ B vs.\ C}
+\label{sec:abc}
+
+
+Table~\ref{tab:abc} (Appendix~\ref{app:extra}) compares the three intent sources, all at the default $\beta$,
+$\lambda$. LLM-brainstormed intents (B) reach exactly A's
+coverage (\sr\ difference $-0.000$, CI [$-0.020$, 0.020]) from fewer than half as many prefixes, with higher
+precision and more clones. Oracle meanings labelled from real traffic (C), compared against A on the same
+prefixes, behave the same way: coverage is tied ($+0.011$, CI [$-0.008$, 0.030]) and precision rises
+($+0.032$\sig). On the full 724-prefix set, C again only improves precision over the matched A ($+0.031$\sig).
+
+Richer intents put more suggestions on a real meaning but do not cover more meanings; the spread seems to come
+from training on Nash-greedy slates of the model's own samples, which A provides without labels. C's comparison
+uses only about 1K prefixes, and its meanings come from the same LLM as the evaluation labels and judge, which
+favors C.
+
+\subsubsection{Data efficiency}
+\label{sec:scaling}
+\begin{figure}[t]
+\centering
+\input{figs/scaling.tex}
+\caption{Data-scaling curve for Slate-DPO~A at the default $\beta$, $\lambda$ (ambiguous set, Sonnet judge, 95\% bootstrap CIs over prefixes).
+Blue: one epoch (50, 99, 197, 443 steps). Orange: 443 steps for every subset (offset slightly right). Both share
+the full-data point. Gray: baselines at their own pair counts, and slate SFT ($\pi_{\text{ref}}$).}
+\label{fig:scaling}
+\end{figure}
+We train A on nested random subsets of its prefixes (1K, 2K and 4K of 8{,}936; 1.6K, 3.2K and 6.3K pairs), each
+for one epoch and for the full run's 443 steps (Figure~\ref{fig:scaling}). At fixed compute the curve is flat from 2K prefixes on: 3.2K pairs (22\% of the data)
+give \sr\ 0.417, tied with the full run ($-0.005$, CI [$-0.020$, 0.011]), and 6.3K pairs match it exactly. Even
+1.6K pairs, about nine passes over 1K prefixes, give 0.398, $0.049$\sig\ above DivPO, which uses 26 times as many
+pairs. With one epoch, 1K and 2K prefixes (50 and 99 steps) stay near $\pi_{\text{ref}}$, so with few pairs the
+number of steps limits the result more than the number of pairs. The strict judge agrees; under the 0.6B reranker
+the subsets stay 0.020--0.033 below full A.
+
+% =====================================================================================================
+\section{Conclusion}
+\label{sec:limitations}
+Pairwise preference optimization on an ambiguous prefix learns from everyone who typed it and collapses toward
+the majority meaning as $\beta$ shrinks. Treating the whole dropdown as the action fixes this with little
+machinery: Slate-DPO builds pairs from a Nash welfare reward over intents clustered from the model's own samples,
+adds an SFT anchor, and raises intent coverage on held-out ambiguous prefixes by 14--22\% over SFT, BTL-DPO,
+DivPO and its own reference policy, with far fewer clones; about 3K pairs suffice.
+
+Three findings were less expected. Even oracle intents raise precision but not coverage, so the spread comes from
+training on set-level winners rather than from knowing the true meanings. Nash's log made no measurable difference
+over a utilitarian sum. And reranker judges credit generic stubs, which made DivPO look as good as Slate-DPO.
+
+\textbf{Limitations.} One LLM judge, checked against 150 labels from one human annotator; a second seed and a
+scaling curve only for the default A; ablations at the default rather than the validation-chosen $\beta$; unchecked
+validation labels; evaluation labels, judge and Method~C all from Claude Sonnet, which favors C; one domain, one
+model size (1.5B), four-item slates, and no MMR baseline.
+
+% =====================================================================================================
+\begin{thebibliography}{99}\small
+
+\bibitem{bai2022constitutional} Yuntao Bai, Saurav Kadavath, Sandipan Kundu, Amanda Askell, et al.
+Constitutional AI: Harmlessness from AI feedback. \emph{arXiv:2212.08073}, 2022.
+
+\bibitem{cai2016survey} Fei Cai and Maarten de Rijke. A survey of query auto completion in information
+retrieval. \emph{Foundations and Trends in Information Retrieval}, 10(4), 2016.
+
+\bibitem{carbonell1998mmr} Jaime Carbonell and Jade Goldstein. The use of MMR, diversity-based reranking for
+reordering documents and producing summaries. In \emph{Proceedings of SIGIR}, 1998.
+
+\bibitem{chakraborty2024maxmin} Souradip Chakraborty, Jiahao Qiu, Hui Yuan, et al. MaxMin-RLHF: Alignment with
+diverse human preferences. \emph{arXiv:2402.08925}, 2024.
+
+\bibitem{christiano2017deep} Paul Christiano, Jan Leike, Tom B. Brown, Miljan Martic, Shane Legg, and Dario
+Amodei. Deep reinforcement learning from human preferences. \emph{arXiv:1706.03741}, 2017.
+
+\bibitem{dettmers2023qlora} Tim Dettmers, Artidoro Pagnoni, Ari Holtzman, and Luke Zettlemoyer. QLoRA:
+Efficient finetuning of quantized LLMs. \emph{arXiv:2305.14314}, 2023.
+
+\bibitem{everaert2024amazonqac} Dante Everaert, Rohit Patki, Tianqi Zheng, and Christopher Potts. AmazonQAC: A
+large-scale, naturalistic query autocomplete dataset. In \emph{Proceedings of EMNLP: Industry Track}, 2024.
+% TODO: verify author list.
+
+\bibitem{ie2019slateq} Eugene Ie, Vihan Jain, Jing Wang, et al. SlateQ: A tractable decomposition for
+reinforcement learning with recommendation sets. In \emph{Proceedings of IJCAI}, 2019.
+
+\bibitem{joachims2017unbiased} Thorsten Joachims, Adith Swaminathan, and Tobias Schnabel. Unbiased
+learning-to-rank with biased feedback. In \emph{Proceedings of WSDM}, 2017.
+
+\bibitem{kirk2023understanding} Robert Kirk, Ishita Mediratta, Christoforos Nalmpantis, et al. Understanding
+the effects of RLHF on LLM generalisation and diversity. \emph{arXiv:2310.06452}, 2023.
+
+\bibitem{lanchantin2025diverse} Jack Lanchantin, Angelica Chen, Shehzaad Dhuliawala, et al. Diverse preference
+optimization. \emph{arXiv:2501.18101}, 2025.
+
+\bibitem{lee2023rlaif} Harrison Lee, Samrat Phatale, Hassan Mansoor, et al. RLAIF vs.\ RLHF: Scaling
+reinforcement learning from human feedback with AI feedback. \emph{arXiv:2309.00267}, 2023.
+
+\bibitem{mitra2015rare} Bhaskar Mitra and Nick Craswell. Query auto-completion for rare prefixes. In
+\emph{Proceedings of CIKM}, 2015.
+
+\bibitem{ouyang2022training} Long Ouyang, Jeff Wu, Xu Jiang, Diogo Almeida, Carroll L. Wainwright, et al.
+Training language models to follow instructions with human feedback. \emph{arXiv:2203.02155}, 2022.
+
+\bibitem{pang2024iterative} Richard Yuanzhe Pang, Weizhe Yuan, Kyunghyun Cho, He He, Sainbayar Sukhbaatar, and
+Jason Weston. Iterative reasoning preference optimization. \emph{arXiv:2404.19733}, 2024.
+
+\bibitem{qwen2025qwen25} Qwen Team. Qwen2.5 technical report. \emph{arXiv:2412.15115}, 2024.
+
+\bibitem{rafailov2023direct} Rafael Rafailov, Archit Sharma, Eric Mitchell, Stefano Ermon, Christopher D.
+Manning, and Chelsea Finn. Direct preference optimization: Your language model is secretly a reward model.
+\emph{arXiv:2305.18290}, 2023.
+
+\bibitem{siththaranjan2023distributional} Anand Siththaranjan, Cassidy Laidlaw, and Dylan Hadfield-Menell.
+Distributional preference learning: Understanding and accounting for hidden context in RLHF.
+\emph{arXiv:2312.08358}, 2023.
+
+\bibitem{sorensen2024roadmap} Taylor Sorensen, Jared Moore, Jillian Fisher, et al. A roadmap to pluralistic
+alignment. \emph{arXiv:2402.05070}, 2024.
+
+\bibitem{zhai2003beyond} ChengXiang Zhai, William W. Cohen, and John Lafferty. Beyond independent relevance:
+Methods and evaluation metrics for subtopic retrieval. In \emph{Proceedings of SIGIR}, 2003.
+
+\bibitem{zhang2025qwen3} Yanzhao Zhang, Mingxin Li, Dingkun Long, et al. Qwen3 embedding: Advancing text
+embedding and reranking through foundation models. \emph{arXiv:2506.05176}, 2025.
+
+\end{thebibliography}
+
+\section*{Statement on AI usage}
+
+\paragraph{Integrity: plagiarism, bias and inaccuracies.}
+The text builds on my own project proposal. Wherever AI-drafted wording was used, I reviewed it and rewrote it
+in my own words. Every method we build on is cited at the point of use: DPO, RPO, DivPO, MMR, Nash social welfare,
+slate recommendation and the AmazonQAC data. On bias: Claude Sonnet both labelled the evaluation meanings and judged the outputs, so I checked its labels
+by hand, measured judge agreement on 150 human-labelled suggestions, and reported two independent reranker judges.
+I also state that Sonnet favours Method~C and that small rerankers over-credit generic stubs. On inaccuracies: every
+number is regenerated by one script from saved outputs, with paired bootstrap intervals. I retrained the default model with a second seed. When I noticed that $\beta$ and
+$\lambda$ had been picked on the test set, I built a separate validation set, re-selected on it, and reported
+the resulting drop in the headline.
+
+\paragraph{Reflection on using AI tools.}
+I used Gemini Argon to plan the project: scoping the idea, choosing baselines and ordering experiments. I used
+Claude Opus 5.5 as a coding assistant to write and debug the data, training, generation and evaluation scripts,
+and draft technical passages. The writing comes mostly from my own report; I added technical
+details, then reviewed and edited them with my own writing. The tools let a one-person project cover far more
+ground (seven training arms, sweeps, a scaling curve, three judges) than I could have coded alone. The main risk
+I saw was accepting plausible results uncritically. The two most important corrections came from me questioning
+the work: noticing selection on the test set, and doubting a reranker judge that rated generic stubs as good. I
+learned the most from those checks and from reading every script before trusting it. In future I would use AI the
+same way, for implementation and drafting, but fix the evaluation protocol myself before any results exist.
+
+\paragraph{Impact statement.}
+Covering every meaning of an ambiguous query could make search fairer to users with minority intents, whom
+majority-trained autocompletion underserves. The same machinery cuts both ways. Choosing which meanings fill a
+slate is a form of steering, and the intent weights could be bent to promote commercial or ideological completions,
+or to suppress some meanings. Our model has no safety filtering, so on sensitive prefixes it may suggest offensive
+completions. Deploying it would need content filters, audits of whose intents are dropped, and transparency about
+how suggestions are ranked. We use only the public, anonymized AmazonQAC dataset under its terms, and collect no
+personal data. The only human participant is the author, who labelled the outputs. Environmental cost is modest:
+1.5B-parameter models with 4-bit QLoRA trained on a single GPU, plus a few dollars of batch API calls. Prior work
+is credited by citation, AI assistance is disclosed above, and the work follows Stanford's Honor Code.
+
+
+% =====================================================================================================
+\appendix
+\section{Additional results}
+\label{app:extra}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lccccc}
+\toprule
+& \sr & All cov. & Prec & Clone$\downarrow$ & Intents per hit \\
+\midrule
+\multicolumn{6}{l}{\emph{Full training sets}} \\
+A, clustering intents (8.9K prefixes)   & .422 & .070 & .555 & .192 & .65 \\
+B, LLM intents (4.1K prefixes)          & .421 & .063 & .626 & .290 & .58 \\
+\quad B $-$ A                           & $-.000$ & $-.007$ & $+.070$\sig & $+.099$\sig & \\
+\midrule
+\multicolumn{6}{l}{\emph{Matched prefixes, 150 steps}} \\
+A on C's prefixes (1.05K)               & .398 & .060 & .576 & .253 & .60 \\
+C, oracle meanings (1.09K)              & .409 & .067 & .607 & .284 & .58 \\
+\quad C $-$ A                           & $+.011$ & $+.007$ & $+.032$\sig & $+.032$\sig & \\
+\bottomrule
+\end{tabular}
+\caption{Intent source ablation, ambiguous set, Sonnet judge, all at the default $\beta=0.1$, $\lambda=1$. B uses 2.5 epochs to match A's step count. C has too few
+usable prefixes for a full-length run, so it is compared against A trained on the same prefixes for the same
+150 steps.}
+\label{tab:abc}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lccccccc}
+\toprule
+& \sr & All cov. & Prec & Clone$\downarrow$ & Valid & Distinct & Len \\
+\midrule
+SFT            & .333 & .035 & .560 & .313 & .930 & .979 & 22.2 \\
+$\beta=0.5$    & .345 & .035 & .576 & .346 & .889 & .936 & 19.4 \\
+$\beta=0.25$   & .324 & .025 & .586 & .423 & .869 & .877 & 17.7 \\
+$\beta=0.1$    & .269 & .014 & .505 & .468 & .728 & .769 & 15.2 \\
+$\beta=0.05$   & .239 & .018 & .456 & .498 & .623 & .717 & 13.5 \\
+\bottomrule
+\end{tabular}
+\caption{BTL-DPO $\beta$ sweep (ambiguous set, four samples per prefix; Distinct = share of unique strings). As $\beta$ shrinks, the clone rate
+rises and coverage falls.}
+\label{tab:btl}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lrrrcc}
+\toprule
+Dataset & Pairs & Prefixes & Steps & Covered (ch.\,/\,rej.) & Ch.\,$\le$\,rej. \\
+\midrule
+BTL-DPO              & 50{,}000 & 12{,}500 & 1{,}563 & -- & -- \\
+DivPO                & 42{,}077 & 12{,}457 & 1{,}315 & -- & -- \\
+Slate A (clustering intents), Nash & 14{,}157 &  8{,}936 &    443 & 3.44 / 1.95 & 10.5\% \\
+Slate A (clustering intents), util & 14{,}171 &  9{,}236 &    443 & -- & -- \\
+Slate B (LLM intents), Nash        &  5{,}567 &  4{,}117 & 435 (2.5 ep.) & 3.12 / 2.04 & 25.3\% \\
+Slate C, Nash        &  1{,}596 &  1{,}086 & 150 (3 ep.) & 3.53 / 2.19 & 16.4\% \\
+Slate A, Nash, on C's prefixes & 1{,}932 & 1{,}050 & 150 (2.5 ep.) & -- & -- \\
+\bottomrule
+\end{tabular}
+\caption{Preference data. ``Covered'' counts the builder's own intents covered at $r\ge0.5$ by the chosen and rejected slates; ``Ch.\,$\le$\,rej.'' is the share of pairs where the chosen slate covers no more intents than the rejected one (ties
+with stronger matches). Method A's negatives are 8{,}845 clone, 4{,}218 cover2 and 1{,}094 cover3 slates. Only
+37\% of C's labelled train prefixes have two or more meanings, so C has the fewest pairs. Chosen and rejected
+items have the same length on average (20.6 vs.\ 19.8 characters for A).}
+\label{tab:pairs}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lccccc}
+\toprule
+Slate-DPO A minus & \sr & Wtd. cov. & All covered & Precision & Clone rate \\
+\midrule
+SFT + sample 4  & $+.073$ [.047, .100]\sig & $+.085$\sig & $+.014$ & $+.010$ & $-.090$\sig \\
+BTL-DPO ($\beta$=0.5) & $+.061$ [.035, .087]\sig & $+.046$\sig & $+.014$ & $-.006$ & $-.130$\sig \\
+DivPO           & $+.057$ [.030, .084]\sig & $+.060$\sig & $+.021$ & $-.089$\sig & $-.182$\sig \\
+Slate SFT       & $+.050$ [.031, .070]\sig & $+.041$\sig & $+.018$ & $-.049$\sig & $-.150$\sig \\
+\bottomrule
+\end{tabular}
+\caption{Paired differences on the ambiguous set (Sonnet judge), Slate-DPO A at the validation-chosen $\beta=0.05$,
+with 95\% bootstrap intervals for \sr; \sig:
+interval excludes 0.}
+\label{tab:paired}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lccc}
+\toprule
+\sr\ (ambiguous) & 3--5 chars ($n$=168) & 6--9 ($n$=101) & 10+ ($n$=15) \\
+\midrule
+SFT + sample 4        & .288 & .387 & .481 \\
+BTL-DPO ($\beta$=0.5) & .308 & .404 & .364 \\
+DivPO                 & .299 & .426 & .387 \\
+Slate SFT             & .327 & .402 & .366 \\
+Slate-DPO A (clustering intents) & .362 & .462 & \textbf{.513} \\
+Slate-DPO B (LLM intents)$^\dagger$ & \textbf{.378} & \textbf{.487} & .466 \\
+\bottomrule
+\end{tabular}
+\caption{Coverage by prefix length (Sonnet judge). $^\dagger$At the default $\beta$, $\lambda$.}
+\label{tab:length}
+\end{table}
+
+\paragraph{Prefix length.} Short prefixes are the hardest (Table~\ref{tab:length}). A Slate-DPO model has the
+highest \sr\ in every bucket (B on 3--5 and 6--9, A on 10+). A's largest gain over its reference is on 6--9
+character prefixes (0.402 $\to$ 0.462), where the share of prefixes with every intent covered rises from 0.069 to 0.089. On
+3--5 character prefixes, almost no model covers every intent (at most 2.4\% of prefixes). The 10+
+bucket has only 15 prefixes and is noisy.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lcccccc}
+\toprule
+& Validation & \multicolumn{5}{c}{Test} \\
+\cmidrule(lr){2-2}\cmidrule(lr){3-7}
+Slate-DPO A (clustering intents) & \sr & \sr & All cov. & Prec & Clone$\downarrow$ & Len \\
+\midrule
+$\beta$=0.1, $\lambda$=1 (a-priori default) & .418 & .422 & .070 & .555 & .192 & 20.4 \\
+\quad same, second seed            & -- & .423 & \textbf{.081} & .543 & .193 & 20.5 \\
+$\beta$=0.05, $\lambda$=1 (chosen) & \textbf{.423} & .406 & .049 & \textbf{.570} & .219 & 19.6 \\
+$\beta$=0.25, $\lambda$=1          & .410 & .418 & \textbf{.081} & .540 & .186 & 22.3 \\
+$\beta$=0.1, $\lambda$=0.5         & .408 & \textbf{.425} & .074 & .527 & .162 & 22.1 \\
+$\beta$=0.1, $\lambda$=2           & .419 & .405 & .067 & \textbf{.570} & .229 & 19.8 \\
+$\beta$=0.1, $\lambda$=0           & .286 & .270 & .035 & .270 & .053 & 44.5 \\
+\bottomrule
+\end{tabular}
+\caption{Sensitivity sweep (ambiguous sets, Sonnet judge). The setting is chosen by validation \sr; test is
+reported, not used for the choice. The second-seed row retrains the default with a
+different seed (data order and dropout). No configuration with $\lambda>0$ collapsed. The
+$\lambda=0$ run has a low clone rate only because few of its suggestions serve any intent.}
+\label{tab:sweep}
+\end{table}
+
+Table~\ref{tab:sweep} varies one hyperparameter at a time around the a-priori default $\beta=0.1$, $\lambda=1$. On
+validation, every setting with $\lambda>0$ is within 0.010 of the default (none significant), and the rule picks
+$\beta=0.05$. On test the same settings span 0.405--0.425 in a different order: a weaker anchor ($\lambda=0.5$) or a
+larger $\beta$ gives lower precision and longer items, and a stronger anchor or smaller $\beta$ stays closer to
+$\pi_{\text{ref}}$ with more clones, but the \sr\ differences are about the size of their own intervals. Every
+setting with $\lambda>0$ beats slate SFT (0.355) and DivPO (0.349) on test, and both by at least 0.027 on
+validation.
+
+\paragraph{Training randomness.} Retraining the default with a second seed changes \sr\ by $+0.001$
+(CI [$-0.012$, 0.015]) on the ambiguous set and by $-0.001$ (CI [$-0.009$, 0.008]) on all 724 prefixes. No
+metric in the table moves significantly on the ambiguous set; on the full set, precision is 0.009 lower\sig.
+The headline comparisons reproduce: \sr\ over DivPO is $+0.074$\sig\ for the second seed vs.\ $+0.073$\sig\
+for the first, and over slate SFT $+0.067$\sig\ vs.\ $+0.066$\sig. The run-to-run variation is an order of
+magnitude smaller than these gains and smaller than the hyperparameter effects above. Under the 0.6B reranker
+the seeds also agree (\sr\ 0.473 vs.\ 0.474).
+
+\paragraph{Nash vs.\ utilitarian, details.} With the same recipe and the same number of pairs (14.2K), the utilitarian reward gives \sr\ 0.417 against
+0.422 for Nash on the ambiguous set ($-0.005$, 95\% CI [$-0.019$, 0.009]), a tie. Weighted coverage
+($-0.016$), all-covered (0.074 vs.\ 0.070) and clone rate (0.188 vs.\ 0.192) are also tied; only precision is
+lower ($-0.015$\sig). On the full set Nash is slightly ahead ($-0.011$, CI [$-0.021$, $-0.002$]). Splitting
+eval intents by weight rank, the two cover (util vs.\ Nash) the smallest (0.335 vs.\ 0.338) and middle (0.331 vs.\ 0.325)
+intents equally, and Nash covers the largest one a little more often (0.553 vs.\ 0.525). So we find no sign
+that Nash's log helps minority meanings in practice. In the training data, the two objectives pick different
+winning slates on only 33\% of shared prefixes, usually by a single item swap, which limits how different
+the trained models can be. Under the 0.6B reranker Nash looked better ($+0.023$\sig), but that difference
+does not hold under Sonnet. We have one seed per objective, and the recipe was tuned with Nash.
+
+\paragraph{Training curves.} Figure~\ref{fig:curves} shows the training logs of every arm. Both SFT stages
+flatten well within their single epoch, and the DPO arms reach their final held-out preference accuracy early
+(BTL-DPO by about step 500, Slate-DPO~A by step 250), so none of the main-table models looks under-trained.
+B and C, which make several passes over fewer pairs, fit their training pairs almost perfectly (0.94 and 0.98)
+while held-out accuracy stays near 0.80. Preference accuracy also does not track slate quality: the collapsed
+$\lambda=0$ run has the highest held-out accuracy of all (0.91), because lowering both log-likelihoods widens the
+margin easily, yet the lowest \sr\ (Table~\ref{tab:sweep}). We therefore select on judged \sr, not on DPO metrics.
+
+\begin{figure}[H]
+\centering
+\input{figs/training_curves.tex}
+\caption{Training curves. Lines: training logs, moving average over 5 logged batches; dots: the fixed held-out
+dev subset (5{,}000 examples for SFT, 2{,}000 pairs for DPO, all from dev-split prefixes). (a)~Next-token loss of
+the two SFT stages. The dev loss sits above the training loss because the training set has up to 20 rows per
+prefix, so late training batches mostly contain prefixes already seen, while dev prefixes are new. Slate SFT's
+loss is per token over four-line targets, so its level is not comparable to SFT's. (b)~DPO reward accuracy,
+i.e.\ how often $\beta\log\frac{\pi_\theta}{\pi_{\text{ref}}}$ ranks the chosen response above the rejected one.
+Arms train on different pairs with different $\beta$, so levels are not comparable across arms. Slate-DPO~A
+is the validation-chosen $\beta=0.05$ run; B and C use the default settings, trained for 2.5 and 3 epochs. (c)~Log-likelihood
+of the chosen slate under the policy for the SFT weight $\lambda$ (Slate-DPO~A, $\beta=0.1$): without the
+SFT term it falls by about 80 nats.}
+\label{fig:curves}
+\end{figure}
+
+\section{Method B (LLM intents): details}
+\label{app:methodB}
+Qwen2.5-7B-Instruct (4-bit) lists four distinct meanings, one per line, as
+``\texttt{<completed search> | <2--6 word description>}'', with a one-shot ``barb'' example. Asked for
+descriptions alone, the 7B model often ignored the typed text (``mera'' $\to$ Mercedes), so it writes the
+completed search first, and we drop lines whose search does not start with the prefix. Decoding is greedy,
+with up to two sampled retries ($T=0.8$) for prefixes that end up with fewer than four intents. Weights are
+uniform, since the LLM cannot know how often each meaning is searched. Three filters clean the output:
+intents with the same search text are merged (42\% of sets repeated a search across retries); intents that no
+quality pool sample matches with $r\ge0.5$ are dropped, because an unreachable intent makes Nash chase weak
+partial matches; and prefixes left with fewer than two intents are skipped. $r$ compares a sample to the text
+``search: description'', whose cosines run lower, so B uses anchors $(0.55, 0.80)$. We leave B's remaining
+errors (hallucinated meanings, near duplicates) in the data, since they are part of what the method is.
+
+\section{Judge comparison details}
+\label{app:judges}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lcccc}
+\toprule
+Agreement with human ($\kappa$) & $n$ & Sonnet & Reranker 0.6B & Reranker 4B \\
+\midrule
+All items                    & 150 & \textbf{.60} & .30 & .37 \\
+Stubs                        &  75 & \textbf{.54} & .28 & .26 \\
+Longer suggestions           &  75 & \textbf{.66} & .33 & .50 \\
+Judges disagree              &  95 & \textbf{.49} & .02 & .15 \\
+Judges agree                 &  55 & .77 & .77 & .77 \\
+\midrule
+Accuracy, reweighted to real strata & & \textbf{.78} & .61 & .68 \\
+Credits a stub the human calls none & 38 & \textbf{18\%} & 45\% & 68\% \\
+\bottomrule
+\end{tabular}
+\caption{Judges against 150 blind human labels (intent or none). The sample oversamples stubs and judge
+disagreements; the reweighted accuracy weights each stratum by its share of the 5{,}611 distinct suggestions.
+Sonnet is more accurate than the 0.6B reranker on stubs ($+0.23$, 95\% CI [0.12, 0.33]) and on longer
+suggestions ($+0.24$ [0.09, 0.39]).}
+\label{tab:human}
+\end{table}
+
+\paragraph{Human check, full.} To decide between the judges, a human annotator labelled 150 of these suggestions blind, through
+a page that showed the prefix, its meanings and the suggestion and asked the same question as Sonnet's prompt. The
+sample oversamples where the judges matter: 75 stubs and 75 longer suggestions, 95 of them items where Sonnet
+and a reranker disagree, with at most two per prefix. Table~\ref{tab:human} shows the result. Sonnet agrees with
+the human label far more often than either reranker ($\kappa$ 0.60 vs.\ 0.30 and 0.37; accuracy reweighted to
+the real mix of suggestions 0.78 vs.\ 0.61 and 0.68). Where Sonnet and the 0.6B reranker differ, the human sides
+with Sonnet 46 times, with the reranker 11 times, and with neither 14 times. The rerankers' errors are the ones
+the stub analysis predicts: on stubs the human says serve no meaning, the 0.6B reranker still credits 45\% and
+the 4B 68\%, against 18\% for Sonnet. Sonnet's own errors lean the other way: it misses a match the human sees
+for 24\% of matched items. The human marked only 6 suggestions as generic, against 44 for Sonnet, so the strict variant
+is harsher than a person and we keep it as a bound only. This is a single annotator; a second labeller would give inter-annotator agreement.
+
+The judges agree on most individual suggestions. Labelling each of the 5{,}611 distinct suggestions with its
+intent (or none), Cohen's $\kappa$ is 0.59 between the two rerankers, 0.53 between the 0.6B reranker and
+Sonnet, and 0.64 between the 4B reranker and Sonnet. On stubs, $\kappa$ falls to 0.38--0.43 for every pair,
+which is where the conclusions depend on the choice of judge.
+\end{document}

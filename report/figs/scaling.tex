@@ -1,0 +1,47 @@
+% Data-scaling curve for Slate-DPO A. Data: figs/scaling_sonnet.dat, written by scripts/report_numbers.py
+% (section 11). Rows: design (epoch | fixed | divpo | btl | slatesft), prefixes, pairs, steps, sr, lo, hi.
+% Colors: slots 1-2 of the dataviz reference palette; each series also has its own marker and dash
+% pattern, so the figure reads in grayscale.
+\begin{tikzpicture}
+\pgfplotsset{
+  only design/.style={x filter/.append code={%
+      \edef\tempa{\thisrow{design}}\edef\tempb{#1}%
+      \ifx\tempa\tempb\else\def\pgfmathresult{nan}\fi}},
+  ci/.style={error bars/.cd, y dir=both, y explicit, error bar style={line width=0.6pt, solid}, error mark options={rotate=90, mark size=2pt, line width=0.6pt}, /pgfplots/.cd},
+}
+\definecolor{s1}{HTML}{257DE0}
+\definecolor{s2}{HTML}{F47230}
+\definecolor{ref}{HTML}{666666}
+\begin{semilogxaxis}[
+    width=0.8\linewidth, height=4.6cm,
+    xmin=1150, xmax=130000, ymin=0.31, ymax=0.52,
+    xtick={1595,3157,6303,14157,42077}, xticklabels={1.6K,3.2K,6.3K,14.2K,42K},
+    clip=true,
+    xlabel={training pairs (log scale)}, ylabel={\sr\ (ambiguous, Sonnet)},
+    yticklabel style={/pgf/number format/fixed, /pgf/number format/precision=2},
+    tick label style={font=\footnotesize}, label style={font=\small},
+    axis line style={ref!60}, tick style={ref!60},
+    ymajorgrids, grid style={ref!18, line width=0.4pt},
+    legend style={font=\footnotesize, draw=none, fill=none, at={(0.02,0.98)}, anchor=north west},
+    legend cell align=left,
+  ]
+  % slate SFT = pi_ref (0 preference pairs): flat reference line (two rows past the axis ends, clipped)
+  \addplot[ref, densely dotted, line width=0.8pt, forget plot] table[x=pairs, y=sr, only design=slatesft] {\scalingdat};
+  % the two designs
+  \addplot[s1, line width=1.4pt, mark=*, mark size=2.4pt, mark options={fill=s1, draw=white, line width=0.6pt}, ci]
+    table[x=pairs, y=sr, y error plus expr=\thisrow{hi}-\thisrow{sr}, y error minus expr=\thisrow{sr}-\thisrow{lo}, only design=epoch] {\scalingdat};
+  \addlegendentry{one epoch (50--443 steps)}
+  \addplot[s2, line width=1.4pt, dashed, mark=square*, mark size=2.2pt, mark options={solid, fill=s2, draw=white, line width=0.6pt}, ci]
+    table[x expr=\thisrow{pairs}*1.04, y=sr, y error plus expr=\thisrow{hi}-\thisrow{sr}, y error minus expr=\thisrow{sr}-\thisrow{lo}, only design=fixed] {\scalingdat};
+  \addlegendentry{fixed 443 steps}
+  % baselines at their own pair counts
+  \addplot[ref, only marks, mark=diamond*, mark size=3pt, ci, forget plot]
+    table[x=pairs, y=sr, y error plus expr=\thisrow{hi}-\thisrow{sr}, y error minus expr=\thisrow{sr}-\thisrow{lo}, only design=divpo] {\scalingdat};
+  \addplot[ref, only marks, mark=triangle*, mark size=3pt, ci, forget plot]
+    table[x expr=\thisrow{pairs}*1.04, y=sr, y error plus expr=\thisrow{hi}-\thisrow{sr}, y error minus expr=\thisrow{sr}-\thisrow{lo}, only design=btl] {\scalingdat};
+  % direct labels (positions set by hand from the data)
+  \node[font=\footnotesize, text=ref, anchor=north] at (axis cs:7500,0.352) {slate SFT ($\pi_{\text{ref}}$, 0 pairs)};
+  \node[font=\footnotesize, text=ref, anchor=east] at (axis cs:39000,0.349) {DivPO};
+  \node[font=\footnotesize, text=ref, anchor=west] at (axis cs:56000,0.345) {BTL-DPO};
+\end{semilogxaxis}
+\end{tikzpicture}

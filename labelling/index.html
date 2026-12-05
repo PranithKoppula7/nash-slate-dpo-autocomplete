@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Which meaning?</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a calm instrument for 150 quick judgments; nothing to read twice.
+   IDEA: the shopper's search box itself: the typed prefix, and the suggestion sitting in its dropdown.
+   PICTURE: the search box and dropdown row, large, at the top of every item.
+   COLOUR and TYPE: engineering datasheet: cobalt strip, white, black, pale cobalt zones; Space Grotesk + Inter.
+   LAYOUT: one centred column: strip with progress, search box, meaning buttons, generic toggle, back/next. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#e8ebf5);--mute:light-dark(#5a6070,#9aa2b8);
+  --zone:light-dark(#eef2ff,#141a2e);--line:light-dark(#d5dcf0,#283152);--cobalt:#1240e0;--cobalt-ink:light-dark(#1240e0,#7d9bff);
+  --pick:light-dark(#1240e0,#3f66ff);--warn:light-dark(#a3330b,#ff9b73)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.mono{font-family:"Space Grotesk",Inter,sans-serif}
+.strip{background:var(--cobalt);color:#fff;padding:14px max(5vw,16px);display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center}
+.strip h1{font-size:20px;font-weight:600;margin:0;flex:1 1 auto}
+.count{font-family:"Space Grotesk";font-size:15px;white-space:nowrap}
+.bar{flex:1 0 100%;height:6px;background:rgba(255,255,255,.25);border-radius:3px;overflow:hidden}
+.bar i{display:block;height:100%;background:#fff;width:0;transition:width .25s}
+main{max-width:760px;margin:0 auto;padding:clamp(20px,4vw,40px) max(5vw,16px) 56px}
+.box{border:2px solid var(--ink);border-radius:12px;padding:14px 18px;font-size:clamp(22px,4vw,30px);display:flex;align-items:center;gap:12px}
+.box svg{flex:none;width:24px;height:24px;stroke:var(--mute)}
+.typed{white-space:pre-wrap;font-weight:500}.caret{display:inline-block;width:2px;height:1.05em;background:var(--cobalt-ink);vertical-align:-.15em;margin-left:1px;animation:blink 1.1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}@media(prefers-reduced-motion:reduce){.caret{animation:none}.bar i{transition:none}}
+.drop{border:2px solid var(--ink);border-top:0;border-radius:0 0 12px 12px;margin:-6px 6px 0;padding:14px 18px;background:var(--zone);font-size:clamp(20px,3.6vw,26px)}
+.drop .sug{white-space:pre-wrap}.drop b{font-weight:700}
+.meta{display:flex;justify-content:space-between;gap:12px;color:var(--mute);font-size:14px;margin:10px 4px 22px}
+h2{font-size:17px;font-weight:600;margin:0 0 10px}
+.opts{display:grid;gap:8px}
+.opt{display:grid;grid-template-columns:40px minmax(0,1fr);gap:12px;align-items:start;text-align:left;width:100%;min-height:52px;padding:10px 14px;
+  border:1.5px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit;cursor:pointer}
+.opt:hover{border-color:var(--cobalt-ink)}.opt:focus-visible,.btn:focus-visible,.gen:focus-within{outline:3px solid var(--cobalt-ink);outline-offset:2px}
+.opt .k{font-family:"Space Grotesk";font-weight:600;font-size:18px;width:32px;height:32px;border-radius:8px;display:grid;place-items:center;background:var(--zone);color:var(--cobalt-ink)}
+.opt .l{font-weight:600}.opt .e{display:block;color:var(--mute);font-size:14px}
+.opt.on{border-color:var(--pick);background:var(--pick);color:#fff}.opt.on .k{background:#fff;color:var(--pick)}.opt.on .e{color:rgba(255,255,255,.85)}
+.opt.none .l{font-weight:500}
+.gen{display:flex;gap:12px;align-items:flex-start;margin:14px 0 4px;padding:12px 14px;border-radius:10px;background:var(--zone);cursor:pointer}
+.gen input{width:22px;height:22px;margin:1px 0 0;accent-color:var(--cobalt);flex:none}
+.gen small{display:block;color:var(--mute);font-size:14px}
+.nav{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.btn{min-height:44px;padding:0 18px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:500 15px Inter,sans-serif;cursor:pointer}
+.btn.primary{background:var(--cobalt);border-color:var(--cobalt);color:#fff}.btn:disabled{opacity:.45;cursor:default}
+.note{font-size:14px;color:var(--mute);margin-top:18px}.note.warn{color:var(--warn)}
+details{margin-top:28px;border-top:1px solid var(--line);padding-top:14px}summary{cursor:pointer;font-weight:600}
+details p,details li{color:var(--mute);font-size:15px}
+.gate{max-width:480px}.gate input{width:100%;min-height:48px;font:16px Inter,sans-serif;padding:0 14px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);margin:10px 0 14px}
+.done{font-size:clamp(28px,5vw,40px);line-height:1.1;margin:0 0 12px;font-family:"Space Grotesk";font-weight:600}
+kbd{font-family:"Space Grotesk";border:1px solid var(--line);border-radius:5px;padding:0 6px;font-size:13px}
+[hidden]{display:none!important}
+@media(max-width:600px){.meta{flex-direction:column;gap:2px}}
+</style>
+</head>
+<body>
+<div class="strip">
+  <h1>Which meaning is this suggestion?</h1>
+  <span class="count" id="count">Loading items…</span>
+  <div class="bar"><i id="bar"></i></div>
+</div>
+
+<main>
+  <section class="gate" id="gate" hidden>
+    <h2>Who is labelling?</h2>
+    <p>Your answers are saved under this name, so a second person can label the same items separately.</p>
+    <form id="gateForm"><input id="who" autocomplete="nickname" placeholder="Your first name" maxlength="40" required>
+    <button class="btn primary" type="submit">Start labelling</button></form>
+  </section>
+
+  <section id="card" hidden>
+    <div class="box"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      <span><span class="typed" id="prefix"></span><span class="caret"></span></span></div>
+    <div class="drop"><span class="sug" id="sug"></span></div>
+    <div class="meta"><span id="pos"></span><span id="saved"></span></div>
+
+    <h2>A shopper who clicks this most likely means…</h2>
+    <div class="opts" id="opts"></div>
+    <label class="gen"><input type="checkbox" id="gen"><span><b>Generic</b> <kbd>G</kbd>
+      <small>It fits several of these meanings about equally, or is too vague to tell. Still pick the meaning it leans to most.</small></span></label>
+
+    <div class="nav">
+      <button class="btn" id="back" type="button">← Back</button>
+      <button class="btn" id="next" type="button">Skip →</button>
+      <button class="btn" id="jump" type="button">Next unlabelled</button>
+    </div>
+    <p class="note" id="status"></p>
+  </section>
+
+  <section id="end" hidden>
+    <p class="done" id="doneTitle"></p>
+    <p id="doneText"></p>
+    <div class="nav"><button class="btn" id="review" type="button">Review from the start</button>
+      <button class="btn" id="copy" type="button">Copy labels as JSON</button></div>
+    <p class="note" id="copyNote"></p>
+  </section>
+
+  <details id="help">
+    <summary>How to judge</summary>
+    <ul>
+      <li>Read the typed prefix, then the suggestion in the dropdown. Pick the meaning a shopper who clicks it most likely has.</li>
+      <li><b>None of these</b> when it fits no listed meaning: a different product, a typo, nonsense.</li>
+      <li><b>Generic</b> when it fits several meanings about equally, or adds so little to the prefix that you can't tell (for example a letter or two). You still pick the meaning it leans to most.</li>
+      <li>Judge each item on its own. Keys: <kbd>1</kbd>–<kbd>9</kbd> pick a meaning, <kbd>0</kbd> none, <kbd>G</kbd> generic, <kbd>←</kbd> <kbd>→</kbd> move. A pick saves and moves on; you can come back and change it.</li>
+    </ul>
+  </details>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const LS = "judge-labels-v1";
+let items = [], idx = 0, who = "", labels = {}, db = null, coll = null, dbOk = false, busy = false;
+
+const store = () => { try { localStorage.setItem(LS, JSON.stringify({ who, labels })); } catch (e) {} };
+const restore = () => { try { const s = JSON.parse(localStorage.getItem(LS) || "null"); if (s) { who = s.who || ""; labels = s.labels || {}; } } catch (e) {} };
+const keyOf = name => name.toLowerCase().trim().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "anon";
+const done = () => items.filter(it => labels[it.id]).length;
+
+function progress() {
+  const n = done();
+  $("count").textContent = items.length ? `${n} of ${items.length} labelled` : "Loading items…";
+  $("bar").style.width = items.length ? (100 * n / items.length) + "%" : "0";
+}
+
+function render() {
+  progress();
+  if (idx >= items.length) return finish();
+  $("end").hidden = true; $("card").hidden = false;
+  const it = items[idx], lab = labels[it.id];
+  $("prefix").textContent = it.prefix;
+  const sug = $("sug"); sug.textContent = "";
+  const head = document.createElement("span"), tail = document.createElement("b");
+  if (it.suggestion.startsWith(it.prefix)) { head.textContent = it.prefix; tail.textContent = it.suggestion.slice(it.prefix.length); }
+  else { tail.textContent = it.suggestion; }
+  sug.append(head, tail);
+  $("pos").textContent = `Item ${idx + 1} of ${items.length}`;
+  $("saved").textContent = lab ? (lab.intent < 0 ? "Saved: none" : `Saved: ${lab.intent + 1}`) + (lab.generic ? ", generic" : "") : "";
+  $("gen").checked = lab ? !!lab.generic : false;
+
+  const opts = $("opts"); opts.textContent = "";
+  const add = (k, label, ex, value, cls) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "opt" + (cls ? " " + cls : "") + (lab && lab.intent === value ? " on" : "");
+    const kk = document.createElement("span"); kk.className = "k"; kk.textContent = k;
+    const body = document.createElement("span");
+    const l = document.createElement("span"); l.className = "l"; l.textContent = label; body.append(l);
+    if (ex) { const e = document.createElement("span"); e.className = "e"; e.textContent = ex; body.append(e); }
+    b.append(kk, body); b.addEventListener("click", () => pick(value)); opts.append(b);
+  };
+  it.meanings.forEach((m, i) => add(String(i + 1), m.label, "e.g. " + m.examples.join(", "), i));
+  add("0", "None of these", "", -1, "none");
+  $("back").disabled = idx === 0;
+}
+
+async function pick(value) {
+  if (busy) return;
+  const it = items[idx];
+  const rec = { intent: value, generic: $("gen").checked, prefix: it.prefix, suggestion: it.suggestion, at: new Date().toISOString() };
+  labels[it.id] = rec; store();
+  busy = true;
+  render();
+  if (db) {
+    try { await coll.doc(it.id).set(rec); dbOk = true; $("status").textContent = ""; $("status").className = "note"; }
+    catch (e) {
+      $("status").className = "note warn";
+      $("status").textContent = "Couldn't save to the page's database (" + (e && e.code || "error") + "). Your answers are kept in this browser; use Copy labels at the end.";
+    }
+  }
+  setTimeout(() => { busy = false; idx++; render(); }, 180);   // stay busy until we have moved on
+}
+
+function finish() {
+  $("card").hidden = true; $("end").hidden = false;
+  const n = done(), left = items.length - n;
+  $("doneTitle").textContent = left ? `${left} item${left > 1 ? "s" : ""} still unlabelled` : "All items labelled. Thank you!";
+  $("doneText").textContent = left ? "Use Next unlabelled after reviewing, or go back to them now." :
+    (db ? "Your answers are saved to the page; Claude can read them from there." : "This view has no database: copy your labels and paste them to Claude.");
+}
+
+function firstOpen() { const i = items.findIndex(it => !labels[it.id]); return i < 0 ? items.length : i; }
+
+function start() {
+  $("gate").hidden = true;
+  idx = firstOpen(); render();
+  $("help").open = done() === 0;
+}
+
+$("gateForm").addEventListener("submit", e => {
+  e.preventDefault(); who = $("who").value.trim(); if (!who) return;
+  store(); connect();
+});
+$("back").addEventListener("click", () => { if (idx > 0) { idx--; render(); } });
+$("next").addEventListener("click", () => { idx = Math.min(idx + 1, items.length); render(); });
+$("jump").addEventListener("click", () => {
+  const i = items.findIndex((it, j) => j > idx && !labels[it.id]); idx = i < 0 ? firstOpen() : i; render();
+});
+$("review").addEventListener("click", () => { idx = 0; render(); });
+$("copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(JSON.stringify({ who, labels }, null, 1)); $("copyNote").textContent = "Copied."; }
+  catch (e) { $("copyNote").textContent = "Copying was blocked in this view."; }
+});
+document.addEventListener("keydown", e => {
+  if ($("card").hidden || e.target.tagName === "INPUT" && e.target.type !== "checkbox" || e.metaKey || e.ctrlKey || e.altKey) return;
+  const it = items[idx];
+  if (/^[1-9]$/.test(e.key) && +e.key <= it.meanings.length) { e.preventDefault(); pick(+e.key - 1); }
+  else if (e.key === "0" || e.key === "n" || e.key === "N") { e.preventDefault(); pick(-1); }
+  else if (e.key === "g" || e.key === "G") { e.preventDefault(); $("gen").checked = !$("gen").checked; }
+  else if (e.key === "ArrowLeft") { if (idx > 0) { idx--; render(); } }
+  else if (e.key === "ArrowRight") { idx = Math.min(idx + 1, items.length); render(); }
+});
+
+async function connect() {
+  // labels/<name>/items/<item id>: one document per answer, kept per labeller
+  if (db) {
+    coll = db.collection("labels/" + keyOf(who) + "/items");
+    // index of labellers (a collection's parent document is not listable on its own)
+    db.doc("labellers/" + keyOf(who)).set({ name: who, key: keyOf(who), at: new Date().toISOString() }).catch(() => {});
+    let settled = false;
+    const timer = setTimeout(() => { if (!settled) { settled = true; $("status").textContent = "Saved answers can't be reached yet; new answers are still kept."; start(); } }, 10000);
+    coll.onSnapshot(snap => {
+      for (const d of snap.docs) { const v = d.data(); if (v && typeof v.intent === "number") labels[d.id] = v; }
+      store(); progress();
+      if (!settled && !snap.metadata.fromCache) { settled = true; clearTimeout(timer); start(); }
+    }, err => { if (!settled) { settled = true; clearTimeout(timer); start(); } $("status").className = "note warn"; $("status").textContent = "Lost the connection to saved answers (" + err.code + "); new answers are kept in this browser."; });
+  } else {
+    $("status").textContent = "This view can't save to the page, so answers stay in this browser. Copy them at the end.";
+    start();
+  }
+}
+
+async function boot() {
+  restore();
+  try { const r = await fetch("items.json"); items = await r.json(); }
+  catch (e) { $("count").textContent = "Couldn't load items"; return; }
+  progress();
+  try { db = window.claude && claude.use ? await claude.use("db") : null; } catch (e) { db = null; }
+  if (who) { $("who").value = who; connect(); } else { $("gate").hidden = false; }
+}
+boot();
+}
+</script>
+</body>
+</html>
