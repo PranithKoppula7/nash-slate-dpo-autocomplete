@@ -163,9 +163,9 @@ every intent gets something.
 Slate-DPO has two stages: a slate SFT model that learns to output four-line slates, then DPO on slate preference
 pairs with that model as $\pi_{\text{ref}}$.
 
-\paragraph{Stage 1: slate SFT ($\pi_{\text{ref}}$).} Our single-item SFT model ignores a ``suggest 4'' prompt, so we
-train a \emph{slate SFT} model by self-distillation on four independent SFT samples joined as a four-line string. It
-does ``SFT + sample 4'' in one decode, so Slate-DPO's gains over it come from the preference step.
+\paragraph{Stage 1: slate SFT ($\pi_{\text{ref}}$).} We
+train a \emph{slate SFT} model by self-distillation on four independent SFT samples joined as a four-line string. This is for general distribution 
+alignment and format learning, as the base model prompted to output 4 suggestions did not output the slate format.
 
 \paragraph{Stage 2: preference pairs and DPO.} The candidate pool for each training prefix is $N=32$ samples from
 the single-item SFT model at $T=1$. Only samples that start with the prefix and have embedding cosine $\ge0.6$ to some logged search for $x$
@@ -196,21 +196,20 @@ there is no extra sampling or reranking cost.
 
 \subsection{Where do the intents come from?}
 \label{sec:intents}
-At training time we only observe $x$. We compare three sources of $\hat\Theta(x)$ for building pairs.
+At training time we only observe $x$, so we compare three ways to infer intents $\hat\Theta(x)$ and weights $\hat w$.
 
-\paragraph{Method A: clustering intents (unsupervised).} We embed the distinct valid pool samples and run weighted
-K-medoids with $M=4$, where each string's weight is how many of the 32 samples it was, and the
-initialization is a deterministic farthest-point one. The medoids are the intents, $\hat w_m$ is the cluster's share of samples, and $r$ compares a
-sample to a medoid with the anchors above.
+\paragraph{Method A: clustering (no supervision).} Embed the distinct valid pool samples for $x$ and run
+K-medoids with $M=4$, weighting each string by how often it was sampled. The four medoids are the inferred
+intents, and the cluster sizes give $\hat w_m=|C_m|/N$.
 
-\paragraph{Method B: LLM intents (RLAIF-style~\cite{bai2022constitutional,lee2023rlaif}).}
-Qwen2.5-7B-Instruct (4-bit) lists four meanings of the prefix, each as a completed search plus a short
-description. Weights are uniform, since the LLM cannot know how often each meaning is searched. After filtering
-(Appendix~\ref{app:methodB}), $r$ compares a sample to the text ``search: description''.
+\paragraph{Method B: LLM brainstorming (RLAIF-style~\cite{bai2022constitutional,lee2023rlaif}).} Prompt
+Qwen2.5-7B-Instruct (4-bit) to list four distinct things a shopper typing $x$ into Amazon search might mean,
+each as a completed search plus a short description (``barb'' $\to$ \emph{barbie doll | Barbie dolls and
+toys}, \emph{barbell set | weightlifting barbells}, \dots). The four descriptions are the intents, with uniform
+weights.
 
-\paragraph{Method C: oracle.} Real meanings with traffic weights, labelled exactly as for the evaluation set
-(\S\ref{sec:data}); $r$ is the calibrated maximum cosine between a sample and a meaning's member searches. C knows
-what A and B have to guess, so it serves as an upper bound for them.
+\paragraph{Method C: oracle.} Use the real meanings of $x$ with their traffic weights, labelled exactly as for
+the evaluation set (\S\ref{sec:data}). 
 
 % =====================================================================================================
 \section{Experimental setup}
@@ -222,7 +221,7 @@ what A and B have to guess, so it serves as an upper bound for them.
 \paragraph{AmazonQAC.} We use shard 0 of AmazonQAC~\cite{everaert2024amazonqac}, which records the prefixes a
 user typed and the search they finally ran. We keep lower-cased prefixes of 3--20 characters with at least 20
 searches that strictly extend them, one vote per (session, prefix), and split prefixes 95/2.5/2.5 by a hash of
-their first four characters, so ``barb'' and ``barbi'' never fall into different splits.
+their first four characters for train/test/eval, so that 'barb' and 'barbi' always land in the same split.
 
 \paragraph{Held-out evaluation set.} From the test split we sample 724 prefixes with at least 100 searches,
 stratified by length (3--5 characters: 300; 6--9: 284; 10+: 140) with a cap on prefixes per four-character
@@ -275,12 +274,10 @@ preference set.
 
 \subsection{Evaluation}
 \label{sec:eval}
-\paragraph{Judge.} Claude Sonnet decides which meaning, if any, each suggestion serves. For each eval prefix it
-gets the prefix, its meanings with three example searches each, and every distinct suggestion any model made for
-it, shuffled and unattributed, so each suggestion is judged blind and once. It returns the meaning a shopper who
-clicks it most likely has (or none), and whether it is \emph{specific} to that meaning. We set $r=1$ for the
-assigned meaning and 0 otherwise; a strict variant also needs ``specific'' (\S\ref{sec:judges}). Suggestions that
-do not start with the prefix get $r=0$. Judging all models cost under \$4 with the Batch API.
+\paragraph{Judge.} We use Claude Sonnet as an LLM judge. For each prefix we prompt it with the prefix's meanings
+and every model's suggestions, shuffled and unattributed, and it labels each suggestion with the meaning it serves,
+or none; that meaning gets $r=1$ and all others 0. A strict variant also requires the suggestion to be specific
+to that meaning (\S\ref{sec:judges}). Suggestions that do not start with the prefix get $r=0$.
 
 We first used Qwen3-Reranker-0.6B~\cite{zhang2025qwen3} as the judge (each suggestion counted only for its
 best-scoring meaning, threshold 0.5). We replaced it because it rewards \emph{stubs}, suggestions that barely
@@ -324,7 +321,7 @@ Slate-DPO B (LLM intents)$^\dagger$ & \textbf{.421} & \textbf{.494} & \textbf{.0
 validation-chosen $\beta=0.05$; $^\dagger$B only the default $\beta=0.1$, where A scores .422 (\S\ref{sec:abc}). S-R = S-Recall; Wtd. = traffic-weighted coverage;
 All cov. = share of prefixes with every intent covered; Len = mean suggestion length in characters. S-R (0.6B)
 is the same slates under the Qwen3-Reranker-0.6B judge (threshold 0.5), shown for reference
-(\S\ref{sec:judges}). Every model except Base is Qwen2.5-1.5B with QLoRA. The ambiguous\_clean subset ($n=257$)
+(\S\ref{sec:judges}). The ambiguous\_clean subset ($n=257$)
 gives the same ranking (A: .416, B: .434, slate SFT: .366, DivPO: .362, SFT: .342).}
 \label{tab:main}
 \end{table}
@@ -340,7 +337,8 @@ are close to each other: BTL-DPO, DivPO and slate SFT all sit within 0.022 of SF
 precision (0.658), but the extra hits mostly land on meanings that are already covered (\S\ref{sec:mechanism}). On the full set, where most
 prefixes have one meaning, both Slate-DPO models also lead (0.702 and 0.709 vs.\ 0.677 for DivPO), so Slate-DPO
 does not lose anything on unambiguous prefixes. A Slate-DPO model also has the highest \sr\ in every
-prefix-length bucket (Table~\ref{tab:length}, Appendix~\ref{app:extra}).
+prefix-length bucket (Table~\ref{tab:length}, Appendix~\ref{app:extra}). The oracle (Method C) is not in the table: it has labels for only about 1K training
+prefixes, so \S\ref{sec:abc} compares it with A trained on the same prefixes.
 
 
 \subsection{Clone collapse in pairwise DPO}
@@ -450,9 +448,7 @@ which plausibly makes this failure mode of DPO more severe than for single compl
 \subsubsection{Sensitivity to \texorpdfstring{$\beta$ and $\lambda$}{beta and lambda}, and seeds}
 \label{sec:sweep}
 Around the default ($\beta=0.1$, $\lambda=1$) we try $\beta\in\{0.05,0.25\}$ and $\lambda\in\{0.5,2\}$ and pick by
-validation \sr\ (Table~\ref{tab:sweep}). All five lie within 0.015 on validation; the best, $\beta=0.05$, scores
-0.406 on test, 0.016 below the default, so choosing on test would have inflated the headline by that much. Every
-setting beats every baseline on both splits.
+validation \sr\ (Table~\ref{tab:sweep}). All five lie within 0.015 on validation. 
 
 \paragraph{Training randomness.} A second seed of the default changes \sr\ by $+0.001$ (CI [$-0.012$, 0.015]),
 and its gains over DivPO and slate SFT reproduce.
@@ -627,6 +623,7 @@ is credited by citation, AI assistance is disclosed above, and the work follows 
 
 % =====================================================================================================
 \appendix
+\raggedbottom  % appendix pages may end short instead of stretching paragraph gaps
 \section{Additional results}
 \label{app:extra}
 
@@ -816,8 +813,13 @@ SFT term it falls by about 80 nats.}
 \label{fig:curves}
 \end{figure}
 
-\section{Method B (LLM intents): details}
+\section{Intent sources: details}
 \label{app:methodB}
+\paragraph{Methods A and C.} Method A's K-medoids uses a deterministic farthest-point initialization, and $r$
+compares a sample to a medoid with the anchors $(0.5, 0.85)$ of \S\ref{sec:slate-dpo}. For Method C, $r$ is the
+calibrated maximum cosine between a sample and a meaning's member searches.
+
+\paragraph{Method B.}
 Qwen2.5-7B-Instruct (4-bit) lists four distinct meanings, one per line, as
 ``\texttt{<completed search> | <2--6 word description>}'', with a one-shot ``barb'' example. Asked for
 descriptions alone, the 7B model often ignored the typed text (``mera'' $\to$ Mercedes), so it writes the
