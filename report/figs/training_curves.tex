@@ -1,5 +1,5 @@
 % Training curves for the appendix. Data: figs/curves/<name>_{train,eval}.dat, written by scripts/training_curves.py.
-% Lines = training rows (trailing moving average over 5 logged rows); markers = evaluations on the fixed dev pairs.
+% Lines = training rows (trailing moving average over 5 logged rows). Dev evaluations are in the .dat files but not plotted.
 % Colors: dataviz reference palette (categorical slots in fixed order for panels a-b; panel c uses a one-hue blue
 % ramp for lambda, with the collapsed lambda=0 run in red and dashed so it reads in grayscale too).
 \begin{tikzpicture}
@@ -14,7 +14,6 @@
     legend style={font=\scriptsize, draw=none, fill=none, at={(0.5,-0.36)}, anchor=north, column sep=3pt},
     legend cell align=left},
   ln/.style={line width=0.9pt, #1},
-  ev/.style={only marks, mark=*, mark size=1.6pt, forget plot},
 }
 \begin{groupplot}[group style={group size=3 by 1, horizontal sep=1.55cm}, tc]
 % (a) Stage 1: SFT next-token loss
@@ -22,8 +21,6 @@
     ymin=1.0, ymax=2.0, xmin=0, xmax=1]
   \addplot[ln=s1] table[x=epoch, y=loss] {figs/curves/sft_train.dat};          \addlegendentry{SFT}
   \addplot[ln=s2] table[x=epoch, y=loss] {figs/curves/slatesft_train.dat};     \addlegendentry{slate SFT}
-  \addplot[ev, s1] table[x=epoch, y=loss] {figs/curves/sft_eval.dat};
-  \addplot[ev, s2] table[x=epoch, y=loss] {figs/curves/slatesft_eval.dat};
 % (b) Stage 2: preference (reward) accuracy of every preference-trained arm
 \nextgroupplot[title={(b) Stage 2: preference accuracy}, xlabel={step (32 pairs)}, ylabel={reward accuracy},
     ymin=0.3, ymax=1.0, xmin=0, xmax=1600, legend columns=2,
@@ -33,11 +30,6 @@
   \addplot[ln=s3] table[x=step, y=acc] {figs/curves/A_train.dat};      \addlegendentry{Slate A}
   \addplot[ln=s7] table[x=step, y=acc] {figs/curves/B_train.dat};      \addlegendentry{Slate B}
   \addplot[ln=s5] table[x=step, y=acc] {figs/curves/C_train.dat};      \addlegendentry{Slate C}
-  \addplot[ev, s1] table[x=step, y=acc] {figs/curves/btl_eval.dat};
-  \addplot[ev, s2] table[x=step, y=acc] {figs/curves/divpo_eval.dat};
-  \addplot[ev, s3] table[x=step, y=acc] {figs/curves/A_eval.dat};
-  \addplot[ev, s7] table[x=step, y=acc] {figs/curves/B_eval.dat};
-  \addplot[ev, s5] table[x=step, y=acc] {figs/curves/C_eval.dat};
 % (c) SFT-term ablation: log-likelihood of the chosen slate under the policy
 \nextgroupplot[title={(c) Chosen-slate log-lik.\ vs.\ $\lambda$}, xlabel={step (32 pairs)},
     ylabel={$\log\pi_\theta(y_w\,|\,x)$}, ymin=-120, ymax=-15, xmin=0, xmax=443, legend columns=2]

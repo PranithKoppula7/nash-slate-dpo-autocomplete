@@ -89,7 +89,8 @@ prefix's intents than pairwise baselines when the intents must be inferred witho
 \begin{itemize}[leftmargin=*,itemsep=1pt]
   \item \textbf{Slate-DPO with social choice rewards.} We apply DPO to the full four-line slate, on top of a self-distilled slate SFT model, and build pairs with
         two set rewards, a utilitarian reward and a Nash social welfare reward. DPO on slates needs a likelihood
-        anchor (an SFT term on the chosen slate) to avoid degenerate solutions, and about 3K pairs give the full gain.
+        anchor (an SFT term on the chosen slate) to avoid degenerate solutions, and it reaches its full gain with much
+        less data than the baselines.
   \item \textbf{Learning intents without labels.} We compare two unsupervised ways of inferring latent intents offline
         (clustering sampled completions, and LLM intent brainstorming in the RLAIF
         style~\cite{bai2022constitutional,lee2023rlaif}) against an oracle labelled from real traffic. Clustering is
@@ -232,7 +233,7 @@ A prefix is \emph{ambiguous} if the labeller says so, at least two meanings have
 the non-majority meanings together have $\ge12\%$. This gives three sets:
 \textbf{ambiguous} (284 prefixes, our main set), \textbf{ambiguous\_clean} (257: drops 3-character prefixes
 whose children can appear in training), and \textbf{all} (724, where most prefixes have a single meaning).
-\textbf{Validation:} the same procedure on the dev split (no four-character group shared with test or training)
+For validation, the same procedure on the dev split (no four-character group shared with test or training)
 gives 750 prefixes, 282 ambiguous, used only to choose hyperparameters; its labels were not hand-checked.
 All test labels were checked by a human annotator.
 
@@ -432,7 +433,7 @@ $+0.018$\sig.
 \paragraph{Human check.} A human annotator labelled 150 suggestions blind (75 stubs, 95 judge disagreements). Sonnet
 agrees with the human far more often than either reranker (Cohen's $\kappa$ 0.60 vs.\ 0.30 and 0.37). Where Sonnet and the
 0.6B reranker differ, the human sides with Sonnet 46 times and with the reranker 11 times, and on stubs the human
-says serve no meaning, the rerankers credit 45\% and 68\% against Sonnet's 18\%. Details: Appendix~\ref{app:judges}.
+says serve no meaning, the rerankers credit 45\% and 68\% against Sonnet's 18\% (see Appendix~\ref{app:judges} for more).
 
 % -----------------------------------------------------------------------------------------------------
 \subsection{Ablations}
@@ -500,21 +501,23 @@ Pairwise preference optimization on an ambiguous prefix learns from everyone who
 the majority meaning as $\beta$ shrinks. Treating the whole dropdown as the action fixes this with little
 machinery: Slate-DPO builds pairs from a Nash welfare reward over intents clustered from the model's own samples,
 adds an SFT anchor, and raises intent coverage on held-out ambiguous prefixes by 14--22\% over SFT, BTL-DPO,
-DivPO and its own reference policy, with far fewer clones; about 3K pairs suffice.
+DivPO and its own reference policy, with far fewer clones and with much less data than the baselines (about 3K
+pairs give the full gain).
 
 Three findings were less expected. Even oracle intents raise precision but not coverage, so the spread comes from
 training on set-level winners rather than from knowing the true meanings. Nash's log made no measurable difference
 over a utilitarian sum. And reranker judges credit generic stubs, which made DivPO look as good as Slate-DPO.
-For the field: pluralistic alignment can start from the action space, since scoring the set a user sees removes
-the pull toward the average user without per-user labels; and diversity evaluations should audit their judge.
-\textbf{Future work:} real slate-level click feedback instead of simulated rewards; slate sizes that adapt to how
-ambiguous a prefix is; larger models and other ambiguous settings (clarifying questions in chat); and a sharper test
-of Nash's minority protection on prefixes with very skewed intent weights.
+More broadly, pluralistic alignment can start from the action space: scoring the set a user sees removes the
+pull toward the average user without per-user labels. Diversity evaluations should also check their judge.
+Future work could train on real slate-level click feedback instead of simulated rewards, let the slate size adapt
+to how ambiguous a prefix is, try larger models and other ambiguous settings such as clarifying questions in chat,
+and test Nash's protection of minority intents on prefixes with very skewed intent weights.
 
-\textbf{Limitations.} One LLM judge, checked against 150 labels from one human annotator; a second seed and a
-scaling curve only for the default A; ablations at the default rather than the validation-chosen $\beta$; unchecked
-validation labels; evaluation labels, judge and Method~C all from Claude Sonnet, which favors C; one domain, one
-model size (1.5B), four-item slates, and no MMR baseline.
+\textbf{Limitations.} We rely on one LLM judge, checked against 150 labels from one human annotator. The second
+seed and the scaling curve cover only the default A, and the ablations use the default rather than the
+validation-chosen $\beta$. The validation labels were not hand-checked, and the evaluation labels, the judge and
+Method~C all come from Claude Sonnet, which favors C. We study one domain, one model size (1.5B) and four-item
+slates, and do not compare against MMR.
 
 % =====================================================================================================
 \begin{thebibliography}{99}\small
@@ -790,21 +793,18 @@ the trained models can be. Under the 0.6B reranker Nash looked better ($+0.023$\
 does not hold under Sonnet. We have one seed per objective, and the recipe was tuned with Nash.
 
 \paragraph{Training curves.} Figure~\ref{fig:curves} shows the training logs of every arm. Both SFT stages
-flatten well within their single epoch, and the DPO arms reach their final held-out preference accuracy early
+flatten well within their single epoch, and the DPO arms' preference accuracy plateaus early
 (BTL-DPO by about step 500, Slate-DPO~A by step 250), so none of the main-table models looks under-trained.
 B and C, which make several passes over fewer pairs, fit their training pairs almost perfectly (0.94 and 0.98)
-while held-out accuracy stays near 0.80. Preference accuracy also does not track slate quality: the collapsed
+while their accuracy on held-out dev pairs (logged, not plotted) stays near 0.80. Preference accuracy also does not track slate quality: the collapsed
 $\lambda=0$ run has the highest held-out accuracy of all (0.91), because lowering both log-likelihoods widens the
 margin easily, yet the lowest \sr\ (Table~\ref{tab:sweep}). We therefore select on judged \sr, not on DPO metrics.
 
 \begin{figure}[H]
 \centering
 \input{figs/training_curves.tex}
-\caption{Training curves. Lines: training logs, moving average over 5 logged batches; dots: the fixed held-out
-dev subset (5{,}000 examples for SFT, 2{,}000 pairs for DPO, all from dev-split prefixes). (a)~Next-token loss of
-the two SFT stages. The dev loss sits above the training loss because the training set has up to 20 rows per
-prefix, so late training batches mostly contain prefixes already seen, while dev prefixes are new. Slate SFT's
-loss is per token over four-line targets, so its level is not comparable to SFT's. (b)~DPO reward accuracy,
+\caption{Training curves (moving average over 5 logged batches). (a)~Next-token loss of the two SFT stages.
+Slate SFT's loss is per token over four-line targets, so its level is not comparable to SFT's. (b)~DPO reward accuracy,
 i.e.\ how often $\beta\log\frac{\pi_\theta}{\pi_{\text{ref}}}$ ranks the chosen response above the rejected one.
 Arms train on different pairs with different $\beta$, so levels are not comparable across arms. Slate-DPO~A
 is the validation-chosen $\beta=0.05$ run; B and C use the default settings, trained for 2.5 and 3 epochs. (c)~Log-likelihood
