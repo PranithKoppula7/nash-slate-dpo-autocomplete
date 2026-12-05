@@ -19,6 +19,7 @@
 \usepackage[colorlinks,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
 \usepackage{url}
 \usepackage{enumitem}
+\usepackage{pdfpages}         % appendix: the original proposal (../main.pdf)
 \usepackage{float}            % [H]: keep appendix tables inside their own section
 \usepackage{pgfplots}          % fig:scaling, drawn from figs/scaling_sonnet.dat (scripts/report_numbers.py)
 \pgfplotsset{compat=1.18}
@@ -866,4 +867,8 @@ The judges agree on most individual suggestions. Labelling each of the 5{,}611 d
 intent (or none), Cohen's $\kappa$ is 0.59 between the two rerankers, 0.53 between the 0.6B reranker and
 Sonnet, and 0.64 between the 4B reranker and Sonnet. On stubs, $\kappa$ falls to 0.38--0.43 for every pair,
 which is where the conclusions depend on the choice of judge.
+\clearpage
+% The original project proposal, appended unchanged (repo root main.pdf).
+\includepdf[pages=-, addtotoc={1, section, 1, Original project proposal, app:proposal}]{../main.pdf}
+
 \end{document}
