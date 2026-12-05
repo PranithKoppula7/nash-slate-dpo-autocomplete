@@ -36,6 +36,7 @@ REVIEW = OUT / "review.txt"
 
 
 def use_split(split):
+    """Point every output path at data/eval/amazon_<split>/ (test = eval set, dev = validation set)."""
     global SPLIT, OUT, CANDIDATES, BATCH, LABELS, REVIEW
     SPLIT = split
     OUT = Path(f"data/eval/amazon_{split}")
@@ -49,10 +50,12 @@ BUCKETS = {"3-5": (3, 5, 300, 2), "6-9": (6, 9, 300, 3), "10+": (10, 99, 150, 4)
 
 
 def read_jsonl(path):
+    """List of the JSON objects in a .jsonl file."""
     return [json.loads(line) for line in open(path)]
 
 
 def write_jsonl(path, rows):
+    """Write one JSON object per line."""
     with open(path, "w") as f:
         for r in rows:
             f.write(json.dumps(r) + "\n")
@@ -73,6 +76,7 @@ def train_prefixes():
 
 
 def sample(o):
+    """Pick candidate prefixes per length bucket (capped per 4-char group) -> CANDIDATES; flags 3-char leaks."""
     test = pl.read_parquet(f"data/sft_single/{SPLIT}_prefixes.parquet").filter(pl.col("total") >= MIN_TOTAL)
 
     rows = test.to_dicts()
@@ -139,6 +143,7 @@ SCHEMA = {
 
 
 def submit(o):
+    """Send one Sonnet Batch API request per candidate (structured output = labeling.Labeling); id -> BATCH."""
     import anthropic
     from anthropic.types.message_create_params import MessageCreateParamsNonStreaming
     from anthropic.types.messages.batch_create_params import Request
@@ -175,6 +180,7 @@ def submit(o):
 # ---------------------------------------------------------------------------
 
 def collect(o):
+    """Fetch the finished batch, apply the pass rules (labeling.build) -> LABELS, and draft REVIEW for hand-checking."""
     import anthropic
     client = anthropic.Anthropic()
     meta = json.load(open(BATCH))
@@ -233,6 +239,7 @@ def collect(o):
 # ---------------------------------------------------------------------------
 
 def export(o):
+    """Reviewed labels -> data/eval/amazon_<split>_{all,ambiguous,ambiguous_clean}.jsonl (score.py's format)."""
     gold = parse_review(REVIEW)
     cands = {x["prefix"]: x for x in read_jsonl(CANDIDATES)}
 

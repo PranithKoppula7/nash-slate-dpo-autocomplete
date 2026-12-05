@@ -110,11 +110,13 @@ def intent_text(prefix, intent):
 
 
 def pair_text(query, doc):
+    """Qwen3-Reranker input for one (intent query, suggestion) pair, in its chat format."""
     return HEAD + f"<Instruct>: {INSTRUCT}\n<Query>: {query}\n<Document>: {doc}" + TAIL
 
 
 @torch.no_grad()
 def rerank(texts):
+    """P(yes) / (P(yes) + P(no)) from the reranker's last-token logits for each formatted pair."""
     scores = []
     for i in range(0, len(texts), args.batch):
         enc = tok(texts[i:i + args.batch], padding=True, return_tensors="pt", add_special_tokens=False).to("cuda")
@@ -150,6 +152,9 @@ for (s, m, k), r in zip(index, flat):
 # ---------------------------------------------------------------------------
 
 def slate_metrics(prefix, slate, intents, r):
+    """Per-slate metrics from r (intents x suggestions): S-Recall/precision at each threshold, satisfaction,
+    clone rate, validity and distinctness. Each suggestion counts only for its best intent.
+    """
     valid = np.array([sug.startswith(prefix) for sug in slate])
 
     if not args.no_valid_gate:
@@ -208,6 +213,7 @@ for row, r in zip(slates, R):
 # ---------------------------------------------------------------------------
 
 def average(rows):
+    """Mean of every metric over per-prefix rows (NaNs ignored), with the row count."""
     keys = rows[0]["metrics"].keys()
     return {"n": len(rows), **{k: round(float(np.nanmean([x["metrics"][k] for x in rows])), 4) for k in keys}}
 

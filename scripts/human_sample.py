@@ -51,6 +51,7 @@ items = sorted(set.intersection(*(set(v) for v in labels.values())))
 
 
 def stratum(key):
+    """(stub|long, agree|disagree) for a (prefix, suggestion) item: stub = adds < 5 chars; agree = all judges match."""
     prefix, s = key
     length = "stub" if len(s) - len(prefix) < 5 else "long"
     son = labels["sonnet"][key]

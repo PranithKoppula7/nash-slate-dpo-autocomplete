@@ -36,11 +36,13 @@ out.mkdir(parents=True, exist_ok=True)
 
 
 def last_state(run):
+    """trainer_state.json of a run's newest checkpoint (holds the full log history)."""
     cks = glob.glob(f"runs/{run}/checkpoint-*/trainer_state.json")
     return json.load(open(max(cks, key=lambda c: int(Path(c).parent.name.split("-")[1]))))
 
 
 def smooth(xs, w):
+    """Trailing moving average over the last w values."""
     return [sum(xs[max(0, i - w + 1):i + 1]) / len(xs[max(0, i - w + 1):i + 1]) for i in range(len(xs))]
 
 

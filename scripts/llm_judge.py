@@ -45,10 +45,12 @@ BATCH = OUT / "batch.json"          # the last submitted batch (collect reads it
 # ---------------------------------------------------------------------------
 
 def read_jsonl(path):
+    """List of the JSON objects in a .jsonl file."""
     return [json.loads(line) for line in open(path)]
 
 
 def load(split, runs):
+    """-> (intents per prefix of the eval split, {run: {prefix: slate}}); slate files come from score.py's outputs."""
     intents = {r["prefix"]: r["intents"] for r in read_jsonl(f"data/eval/{split}.jsonl")}
     slates = {}
     for run in runs:
@@ -63,6 +65,7 @@ def load_store():
 
 
 def check_labels(store, intents):
+    """Fail if a stored prefix was judged against different intent labels than the eval set now has."""
     for x, its in intents.items():
         if x in store:
             assert store[x]["labels"] == [it["label"] for it in its], f"{x}: intents differ from the stored ones"
@@ -112,6 +115,7 @@ SCHEMA = {
 
 
 def prompt_for(prefix, intents, suggestions):
+    """User message: the prefix, its meanings with three example searches each, and the numbered suggestions."""
     lines = [f'Prefix: "{prefix}"', "", "Meanings:"]
     for m, it in enumerate(intents, 1):
         lines.append(f"{m}. {it['label']} (e.g. {', '.join(it.get('examples', [])[:3])})")
@@ -121,6 +125,7 @@ def prompt_for(prefix, intents, suggestions):
 
 
 def submit(o):
+    """Send one Batch API request per prefix holding all of its not-yet-judged suggestions (shuffled, unattributed)."""
     import anthropic
     from anthropic.types.message_create_params import MessageCreateParamsNonStreaming
     from anthropic.types.messages.batch_create_params import Request
@@ -161,6 +166,7 @@ def submit(o):
 # ---------------------------------------------------------------------------
 
 def collect(o):
+    """Fetch the finished batch and merge every judgment into the store (data/judge/judgments.jsonl)."""
     import anthropic
     client = anthropic.Anthropic()
     meta = json.load(open(BATCH))
@@ -221,6 +227,7 @@ TAUS = [0.5, 0.7]
 
 
 def slate_metrics(prefix, slate, intents, r):
+    """Per-slate metrics from a 0/1 judge matrix r (intents x suggestions); same definitions as score.py."""
     valid = np.array([s.startswith(prefix) for s in slate])
     r = r * valid[None, :]
     owner = r.argmax(axis=0)
@@ -249,6 +256,7 @@ def slate_metrics(prefix, slate, intents, r):
 
 
 def score(o):
+    """Write runs/<run>/scores_<split>_sonnet{,_strict}.json from the stored judgments (no API calls)."""
     intents, slates = load(o.split, o.runs)
     store = load_store()
     check_labels(store, intents)

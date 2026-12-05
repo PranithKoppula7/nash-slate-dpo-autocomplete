@@ -38,12 +38,14 @@ Rules:
 
 
 class Meaning(BaseModel):
+    """One meaning in Claude's answer: a label, the indices of its queries, and a representative query."""
     label: str = Field(description="short name, e.g. 'Barbie toys'")
     term_ids: list[int] = Field(description="indices of queries with this meaning")
     representative: int = Field(description="index of the best suggestion for this meaning")
 
 
 class Labeling(BaseModel):
+    """Claude's structured answer for one prefix: meanings, noise query indices, ambiguity and a reason."""
     meanings: list[Meaning]
     noise: list[int]
     is_ambiguous: bool
@@ -51,6 +53,7 @@ class Labeling(BaseModel):
 
 
 def prompt_for(prefix, terms, counts):
+    """User message listing the prefix's logged searches with their counts, indexed for the answer."""
     lines = "\n".join(f"{i}. {t} ({c})" for i, (t, c) in enumerate(zip(terms, counts)))
     return f'Prefix: "{prefix}"\nFinal queries (index. query (searches)):\n{lines}'
 
@@ -120,6 +123,7 @@ def draft(label_file, out, G):
 
 
 def parse_review(path):
+    """Read a (hand-edited) review file -> {prefix: {labels, assign (query -> letter), counts, ambiguous, note}}."""
     gold, cur = {}, None
     for line in open(path):
         line = line.rstrip("\n")
@@ -168,6 +172,7 @@ def eval_rows(gold, min_share=0.0):
 
 
 def weights(assign, counts):
+    """Traffic share of each meaning letter (noise 'N' excluded)."""
     w = defaultdict(int)
     for t, L in assign.items():
         if L != "N": w[L] += counts[t]
@@ -176,5 +181,6 @@ def weights(assign, counts):
 
 
 def passes(ambiguous, w):
+    """Ambiguous-set rule: >= 2 meanings with >= MIN_SHARE of traffic, the non-largest holding >= MIN_MINORITY."""
     ws = sorted(w.values(), reverse=True); major = [x for x in ws if x >= MIN_SHARE]
     return bool(ambiguous and len(major) >= 2 and sum(major[1:]) >= MIN_MINORITY)

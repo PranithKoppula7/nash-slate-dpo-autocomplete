@@ -20,8 +20,10 @@ TASK = "Given a shopping search query, represent what the shopper is looking for
 
 
 class Embedder:
+    """Callable wrapper around Qwen3-Embedding: texts -> unit-length embeddings (see the module docstring)."""
 
     def __init__(self, model=MODEL, task=TASK, batch=512):
+        """Load the model in bf16 on the GPU; `task` is the instruction prepended to every text."""
         self.tok = AutoTokenizer.from_pretrained(model, padding_side="left")
         self.model = AutoModel.from_pretrained(model, dtype=torch.bfloat16, device_map="cuda").eval()
         self.task = task
@@ -29,6 +31,7 @@ class Embedder:
 
     @torch.no_grad()
     def __call__(self, texts, progress=False):
+        """Embed `texts` in batches -> float32 tensor (n, dim) on the CPU, rows normalised to length 1."""
         out = []
 
         for i in tqdm(range(0, len(texts), self.batch), disable=not progress, desc="embed"):

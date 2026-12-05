@@ -6,11 +6,13 @@ SLATE_SIZE = 4
 
 
 def single_prompt(prefix: str) -> list[dict]:
+    """Chat prompt for one completion (SFT, BTL-DPO, DivPO, sample-4 evaluation)."""
     return [{"role": "system", "content": SYSTEM},
             {"role": "user", "content": f"Complete the search query: {prefix}"}]
 
 
 def slate_prompt(prefix: str, k: int = SLATE_SIZE) -> list[dict]:
+    """Chat prompt for a k-line slate (slate SFT, Slate-DPO)."""
     return [{"role": "system", "content": SYSTEM},
             {"role": "user", "content": f"Suggest {k} completions for the search query: {prefix}"}]
 

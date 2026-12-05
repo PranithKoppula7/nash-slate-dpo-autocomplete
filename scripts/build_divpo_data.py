@@ -103,6 +103,11 @@ if args.cmd == "prefixes":
 # ---------------------------------------------------------------------------
 
 def score_pool(prefix, samples, E_s, E_t, p_t):
+    """Reward, rarity and validity of each distinct pool sample.
+
+    E_s / E_t: unit embeddings of the samples / of the prefix's logged completions; p_t: their search shares.
+    Returns [(sample, reward, rarity, valid)], one entry per distinct string.
+    """
     valid = np.array([s.startswith(prefix) and s != prefix for s in samples])
 
     cos_t = E_s @ E_t.T                                   # (samples, logged completions)
@@ -130,6 +135,11 @@ def score_pool(prefix, samples, E_s, E_t, p_t):
 # ---------------------------------------------------------------------------
 
 def select_pairs(cands):
+    """DivPO pairs for one prefix from score_pool's candidates: (chosen, rejected) tuples.
+
+    chosen = most diverse samples within rho of the best valid reward; rejected = least diverse within rho of
+    the worst (broken samples are always eligible). Empty if the reward range is too small to rank.
+    """
     good = [c for c in cands if c[3]]
     if len(good) < 2:
         return []
@@ -153,6 +163,7 @@ def select_pairs(cands):
 # ---------------------------------------------------------------------------
 
 def build(split, emb, chunk=256):
+    """All DivPO pairs for one split -> (rows for train/dev.jsonl, stats). Embeds a chunk of prefixes at a time."""
     pool = [json.loads(line) for line in open(pool_dir / f"{split}_{args.pool_name}.jsonl")]
 
     logs = pick_prefixes(split, SPLITS[split], args.min_total, args.seed)

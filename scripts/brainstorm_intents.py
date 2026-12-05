@@ -64,6 +64,7 @@ barbecue grill | BBQ grills and smokers"""
 
 
 def messages(prefix):
+    """Chat messages asking the LLM for args.n distinct meanings of `prefix`, one per line."""
     return [
         {"role": "system", "content": "You are an expert on online shopping search."},
         {"role": "user", "content":
@@ -127,6 +128,7 @@ model = AutoModelForCausalLM.from_pretrained(args.model, quantization_config=qua
 # ---------------------------------------------------------------------------
 
 def generate(prefixes, sample):
+    """Decode answers for a batch of prefixes: greedy, or sampled at args.temperature when `sample` (retries)."""
     texts = [tok.apply_chat_template(messages(x), tokenize=False, add_generation_prompt=True) for x in prefixes]
     enc = tok(texts, return_tensors="pt", padding=True).to("cuda")
     kw = dict(do_sample=True, temperature=args.temperature) if sample else dict(do_sample=False)

@@ -96,6 +96,7 @@ model.eval()
 # ---------------------------------------------------------------------------
 
 def prompt_text(prefix):
+    """The chat-formatted prompt string for a prefix (single-item or slate prompt, per --method)."""
     messages = single_prompt(prefix) if args.method == "sample" else slate_prompt(prefix, args.k)
     return tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
 
@@ -105,11 +106,13 @@ def prompt_text(prefix):
 # ---------------------------------------------------------------------------
 
 def clean(line):
+    """Normalise one generated suggestion: drop list markers, strip, lower-case."""
     line = re.sub(r"^\s*(\d+[.)]|[-*•])\s*", "", line)   # drop "1." / "-" list markers if the model adds them
     return line.strip().lower()
 
 
 def to_slate(texts):
+    """Decoded outputs for one prefix -> a list of at most k suggestions (first line of each sample, or slate lines)."""
     if args.method == "sample":
         items = [clean(t.split("\n")[0]) for t in texts]      # one completion per sample
     else:

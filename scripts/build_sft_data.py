@@ -69,6 +69,7 @@ if args.max_rows:
 # ---------------------------------------------------------------------------
 
 def normalize(c):
+    """Lower-case a text column and strip leading spaces (trailing ones are kept: 'cat ' != 'cat')."""
     return pl.col(c).str.to_lowercase().str.strip_chars_start()
 
 
@@ -127,6 +128,7 @@ def bucket(prefix):
 
 
 def split_of(prefix):
+    """train / dev / test for a prefix, from the hash bucket of its first four characters."""
     b = bucket(prefix)
     if b < args.dev_frac:
         return "dev"
@@ -158,6 +160,7 @@ print(f"prefixes: train {train.height:,} | dev {dev.height:,} | test {test.heigh
 # ---------------------------------------------------------------------------
 
 def make_examples(df, k):
+    """Yield k SFT examples per prefix, completions drawn in proportion to their search counts."""
     for prefix, terms, counts in df.select("prefix", "term", "count").iter_rows():
         probs = np.asarray(counts, dtype=float)
         probs = probs / probs.sum()
@@ -169,6 +172,7 @@ def make_examples(df, k):
 
 
 def write_jsonl(path, examples):
+    """Write examples one per line; return how many were written."""
     n = 0
     with open(path, "w") as f:
         for ex in examples:

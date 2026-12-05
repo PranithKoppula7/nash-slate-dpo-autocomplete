@@ -76,6 +76,7 @@ dev = pick_prefixes("dev", args.n_dev_prefixes, args.min_total, args.seed)
 # ---------------------------------------------------------------------------
 
 def make_pairs(df, n_pairs):
+    """Yield up to n_pairs Bradley-Terry-labelled pairs of logged searches per prefix (see the module docstring)."""
     for prefix, terms, counts in df.select("prefix", "term", "count").iter_rows():
         terms = terms[: args.top_k]
         counts = np.asarray(counts[: args.top_k], dtype=float)
@@ -110,6 +111,7 @@ def make_pairs(df, n_pairs):
 
 
 def write_jsonl(path, rows):
+    """Write rows; return (count, share of pairs whose chosen completion was searched more often)."""
     n = agree = 0
     with open(path, "w") as f:
         for r in rows:

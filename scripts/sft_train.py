@@ -169,6 +169,7 @@ metrics_path = out_dir / "metrics.jsonl"
 
 
 class MetricsToFile(TrainerCallback):
+    """Append every Trainer log (loss, token accuracy, ...) to metrics.jsonl as one JSON line."""
 
     def on_log(self, args, state, control, logs=None, **kwargs):
         with open(metrics_path, "a") as f:

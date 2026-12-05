@@ -52,6 +52,7 @@ print(f"{len(rows)} items labelled by {args.who}: " + ", ".join(f"{k} {v}" for k
 # ---------------------------------------------------------------------------
 
 def kappa(a, b):
+    """Raw agreement and Cohen's kappa between two label lists."""
     a, b = np.array(a), np.array(b)
     po = (a == b).mean()
     pe = sum((a == c).mean() * (b == c).mean() for c in set(a) | set(b))
@@ -111,6 +112,7 @@ rng = np.random.default_rng(0)
 
 
 def paired_acc(sub, a, b):
+    """Mean (and 95% bootstrap CI) of judge a's minus judge b's per-item agreement with the human label."""
     d = np.array([(r[a] == r["human"]) - (r[b] == r["human"]) for r in sub], dtype=float)
     boots = d[rng.integers(0, len(d), size=(args.boot, len(d)))].mean(axis=1)
     lo, hi = np.percentile(boots, [2.5, 97.5])

@@ -1,23 +1,27 @@
 # conda env create -f environment.yml && conda activate nash-slate
 # Python 3.12 (not 3.14): bitsandbytes/torch wheels are most mature there, and DataLoader workers use fork, not forkserver.
+# Versions are pinned to the exact environment every result in the paper was produced with.
 name: nash-slate
 channels: [conda-forge]
 dependencies:
-  - python=3.12
+  - python=3.12.16
   - pip
   - pip:
       # data + labeling
-      - polars>=2.1
-      - pyarrow
-      - numpy
-      - huggingface_hub
-      - anthropic>=2.8
-      - pydantic>=2.14
+      - polars==2.1.0
+      - pyarrow==26.0.1
+      - numpy==2.5.4
+      - huggingface_hub==2.4.0
+      - anthropic==2.8.0
+      - pydantic==2.14.3
+      - tqdm==4.70.1
       # training (torch pip wheels bundle CUDA; no system CUDA toolkit needed)
-      - torch>=2.15
-      - transformers>=5.22
-      - trl>=1.18
-      - peft>=0.21
-      - datasets>=5.2
-      - accelerate>=1.15
-      - bitsandbytes>=0.50
+      - torch==2.15.0
+      - transformers==5.23.0
+      - tokenizers==0.23.3
+      - safetensors==0.8.0
+      - trl==1.18.0
+      - peft==0.21.3
+      - datasets==5.2.0
+      - accelerate==1.15.0
+      - bitsandbytes==0.50.2

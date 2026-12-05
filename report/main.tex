@@ -84,8 +84,8 @@ average one.
 
 We think the fix is to stop scoring single completions and instead score the slate. If the reward is defined over
 the set of four suggestions, a second copy of an already covered intent is worth nothing, and preference pairs
-naturally favor slates that spread out. The open question is where the intents come from, since at training time
-we only see the prefix $x$. Our contributions are:
+naturally favor slates that spread out. We ask: \emph{can DPO over whole slates, with a set-level reward, cover more of a
+prefix's intents than pairwise baselines when the intents must be inferred without labels?} Our contributions are:
 \begin{itemize}[leftmargin=*,itemsep=1pt]
   \item \textbf{Slate-DPO with social choice rewards.} We apply DPO to the full four-line slate, on top of a self-distilled slate SFT model, and build pairs with
         two set rewards, a utilitarian reward and a Nash social welfare reward. DPO on slates needs a likelihood
@@ -116,7 +116,7 @@ both high quality and rare within a sampled pool, which improves diversity acros
 trains on single completions, so nothing forces four samples from the same prompt to cover different intents. We
 use DivPO as a baseline. MMR~\cite{carbonell1998mmr} is the standard inference-time alternative, but it needs many
 samples per query, which is expensive for autocomplete that has to run on every keystroke. Our SFT anchor follows
-RPO~\cite{pang2024iterative}, which adds an NLL term on the chosen response to DPO.
+RPO~\cite{pang2024iterative}, which adds an NLL term on the chosen response.
 
 \paragraph{Slates and clicks.} SlateQ~\cite{ie2019slateq} decomposes slate value for RL recommenders. Click logs are
 known to be heavily position biased~\cite{joachims2017unbiased}, which is why we take intent weights from the searches
@@ -142,7 +142,7 @@ In standard DPO the comparisons $y_w\succ y_l\mid x$ come from the whole populat
 order the learned reward is the intent-averaged $\bar r(x,y)=\sum_m w_m\, r(x,y;\theta_m)$, and the
 KL-regularized optimum is $\pi^*(y\mid x)\propto\pi_{\text{ref}}(y\mid x)\exp(\bar r(x,y)/\beta)$. As
 $\beta\to 0$ this concentrates on $\argmax_y \bar r(x,y)$, a completion of the majority intent, and four
-independent samples become near duplicates of it.
+independent samples become near duplicates.
 
 \subsection{Set rewards from social choice}
 We score a whole slate with one of two rewards. The \emph{utilitarian} reward is
@@ -165,7 +165,7 @@ pairs with that model as $\pi_{\text{ref}}$.
 
 \paragraph{Stage 1: slate SFT ($\pi_{\text{ref}}$).} Our single-item SFT model ignores a ``suggest 4'' prompt, so we
 train a \emph{slate SFT} model by self-distillation on four independent SFT samples joined as a four-line string. It
-does ``SFT + sample 4'' in one decode, so anything Slate-DPO gains on top of it comes from the preference step.
+does ``SFT + sample 4'' in one decode, so Slate-DPO's gains over it come from the preference step.
 
 \paragraph{Stage 2: preference pairs and DPO.} The candidate pool for each training prefix is $N=32$ samples from
 the single-item SFT model at $T=1$. Only samples that start with the prefix and have embedding cosine $\ge0.6$ to some logged search for $x$
@@ -235,7 +235,7 @@ the non-majority meanings together have $\ge12\%$. This gives three sets:
 whose children can appear in training), and \textbf{all} (724, where most prefixes have a single meaning).
 \textbf{Validation:} the same procedure on the dev split (no four-character group shared with test or training)
 gives 750 prefixes, 282 ambiguous, used only to choose hyperparameters; its labels were not hand-checked.
-All labels were checked by a human annotator.
+All test labels were checked by a human annotator.
 
 \paragraph{Training prefixes.} Every preference method uses the same 12{,}500 train and 500 dev prefixes,
 sampled from the train split among prefixes with at least 50 searches.
@@ -509,6 +509,11 @@ DivPO and its own reference policy, with far fewer clones; about 3K pairs suffic
 Three findings were less expected. Even oracle intents raise precision but not coverage, so the spread comes from
 training on set-level winners rather than from knowing the true meanings. Nash's log made no measurable difference
 over a utilitarian sum. And reranker judges credit generic stubs, which made DivPO look as good as Slate-DPO.
+For the field: pluralistic alignment can start from the action space, since scoring the set a user sees removes
+the pull toward the average user without per-user labels; and diversity evaluations should audit their judge.
+\textbf{Future work:} real slate-level click feedback instead of simulated rewards; slate sizes that adapt to how
+ambiguous a prefix is; larger models and other ambiguous settings (clarifying questions in chat); and a sharper test
+of Nash's minority protection on prefixes with very skewed intent weights.
 
 \textbf{Limitations.} One LLM judge, checked against 150 labels from one human annotator; a second seed and a
 scaling curve only for the default A; ablations at the default rather than the validation-chosen $\beta$; unchecked

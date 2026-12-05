@@ -66,6 +66,7 @@ CLEAN = {json.loads(line)["prefix"] for line in open("data/eval/amazon_test_ambi
 
 
 def mean(run, key, split="amazon_test_ambiguous", only=None):
+    """Mean of metric `key` over a run's prefixes (optionally only those in `only`), NaNs ignored."""
     vals = [x["metrics"][key] for p_, x in rows(run, split).items() if only is None or p_ in only]
     return float(np.nanmean(vals))
 
@@ -75,6 +76,7 @@ _idx = {}
 
 
 def paired(run, ref, key, split="amazon_test_ambiguous"):
+    """Mean difference run - ref of metric `key` over shared prefixes, with a 95% paired bootstrap CI."""
     a, b = rows(run, split), rows(ref, split)
     prefixes = sorted(a)
     assert sorted(b) == prefixes, f"{run} vs {ref}: different prefixes"
@@ -89,6 +91,7 @@ def paired(run, ref, key, split="amazon_test_ambiguous"):
 
 
 def fmt(diff, lo, hi, ci=False):
+    """Format a difference (and optionally its CI), starred when the CI excludes 0."""
     star = "*" if lo > 0 or hi < 0 else " "
     return f"{diff:+.3f} [{lo:+.3f}, {hi:+.3f}]{star}" if ci else f"{diff:+.3f}{star}"
 
@@ -245,6 +248,7 @@ for split in ("amazon_test_ambiguous", "amazon_test_all"):
 # ---------------------------------------------------------------------------
 
 def point_ci(run, key, split="amazon_test_ambiguous"):
+    """Mean of metric `key` for one run with a 95% bootstrap CI over prefixes."""
     v = np.array([x["metrics"][key] for x in rows(run, split).values()])
     v = v[~np.isnan(v)]
     if len(v) not in _idx:

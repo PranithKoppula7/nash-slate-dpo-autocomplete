@@ -25,6 +25,7 @@ def bucket(prefix):
 
 
 def split_of(prefix, dev_frac=0.025, test_frac=0.025):
+    """train / dev / test for a prefix; identical to build_sft_data.py's split."""
     b = bucket(prefix)
     if b < dev_frac:
         return "dev"
@@ -78,6 +79,7 @@ def count(data=DATA, min_count=20):
 
 
 def load_groups():
+    """Per-prefix completion counts, computed from the AmazonQAC shard once and cached as parquet."""
     if CACHE.exists():
         return pl.read_parquet(CACHE)
 

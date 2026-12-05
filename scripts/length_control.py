@@ -54,6 +54,7 @@ tau = args.tau
 # ---------------------------------------------------------------------------
 
 def slate_metrics(prefix, slate, r, min_added):
+    """score.py's slate metrics with suggestions adding < min_added characters counted as misses (r = 0)."""
     r = np.array(r)
     added = np.array([len(s) - len(prefix) if s.startswith(prefix) else -1 for s in slate])
     keep = added >= max(min_added, 0)                      # -1 (invalid) never passes; min_added 0 = score.py's gate
@@ -81,6 +82,7 @@ def slate_metrics(prefix, slate, r, min_added):
 # ---------------------------------------------------------------------------
 
 def stub_stats(rows, min_added):
+    """Stub rate and hit rates of stubs vs. longer suggestions over a run's slates."""
     stub, long_ = [], []
     for x in rows:
         r = np.array(x["r"])
@@ -131,6 +133,7 @@ idx = rng.integers(0, len(prefixes), size=(args.boot, len(prefixes)))
 
 
 def paired(run, t, key):
+    """Mean difference run - ref of metric `key` at stub threshold t, with a 95% paired bootstrap CI."""
     d = np.array([a[key] - b[key] for a, b in zip(per[run][t], per[args.ref][t])])
     boots = d[idx].mean(axis=1)
     lo, hi = np.percentile(boots, [2.5, 97.5])

@@ -40,6 +40,7 @@ SPLITS = {"train": 12_500, "dev": 500}    # pick_prefixes arguments, the same as
 
 
 def read_prefixes(split, n):
+    """The first n prefixes of the shared SFT pool for a split (same order as the pool)."""
     return [json.loads(line)["prefix"] for line in open(f"data/pool/{split}_prefixes.jsonl")][:n]
 
 
@@ -57,6 +58,7 @@ def inputs(o):
 
 
 def batch_file(o):
+    """Where the batch id is kept: a separate file for --limit smoke tests."""
     return OUT / ("batch_smoke.json" if o.limit else "batch.json")
 
 
@@ -65,6 +67,7 @@ def batch_file(o):
 # ---------------------------------------------------------------------------
 
 def submit(o):
+    """Send one Sonnet Batch API labelling request per prefix (same prompt/schema as the eval set); id -> batch file."""
     import anthropic
     from anthropic.types.message_create_params import MessageCreateParamsNonStreaming
     from anthropic.types.messages.batch_create_params import Request
@@ -107,6 +110,7 @@ def to_intents(rec, is_ambiguous):
 
 
 def collect(o):
+    """Fetch the finished batch, apply the eval-set rules -> data/intents_C/{train,dev}.jsonl, and print the cost."""
     import anthropic
     client = anthropic.Anthropic()
     meta = json.load(open(batch_file(o)))

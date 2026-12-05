@@ -125,6 +125,11 @@ rng = np.random.default_rng(args.seed)
 # ---------------------------------------------------------------------------
 
 def kmedoids(D, w, iters=20):
+    """Weighted K-medoids (M clusters) on a distance matrix D (1 - cosine), sample weights w.
+
+    Deterministic farthest-point initialisation, then alternating assignment / medoid updates.
+    Returns (medoid indices, cluster index of every sample). Method A's intents are the medoid strings.
+    """
     med = [int(np.argmin(D @ w))]
     while len(med) < M:
         far = D[:, med].min(1)
@@ -149,6 +154,9 @@ def kmedoids(D, w, iters=20):
 # ---------------------------------------------------------------------------
 
 def slate_reward(r, w, slate):
+    """Set reward R(S) for a slate (list of pool indices): Nash sum_m w_m log(eps + u_m), or util sum_m w_m u_m,
+    where u_m = max over the slate of r[i, m] (r: samples x intents match scores, w: intent weights).
+    """
     u = r[slate].max(0) if slate else np.zeros(len(w))     # u_m = best match for intent m
     if args.objective == "nash":
         return float(w @ np.log(args.eps + u))
@@ -156,6 +164,10 @@ def slate_reward(r, w, slate):
 
 
 def greedy(r, w, allowed, quality):
+    """Build a K-item slate by greedily adding the allowed sample with the largest R(S) gain (ties -> quality).
+
+    Returns the list of pool indices, or None if fewer than K samples are allowed.
+    """
     slate = []
     for _ in range(K):
         options = [i for i in allowed if i not in slate]
@@ -172,6 +184,7 @@ def greedy(r, w, allowed, quality):
 # ---------------------------------------------------------------------------
 
 def calibrate(cos):
+    """Map an embedding cosine to a match score r in [0, 1]: 0 at or below cos_lo, 1 at or above cos_hi, linear between."""
     return np.clip((cos - args.cos_lo) / (args.cos_hi - args.cos_lo), 0, 1)
 
 
@@ -248,6 +261,11 @@ def prefix_pairs(texts, mult, E, E_t, cos_int=None, w_int=None):
 # ---------------------------------------------------------------------------
 
 def build(split, emb, chunk=256):
+    """All Slate-DPO pairs for one split -> (rows for train/dev.jsonl, counts of why prefixes were skipped).
+
+    Loads the SFT pool and, for Methods B/C, the intent files; embeds a chunk of prefixes at a time and calls
+    prefix_pairs for each prefix.
+    """
     pool = [json.loads(line) for line in open(Path(args.pool_dir) / f"{split}_{args.pool_name}.jsonl")]
     if args.same_prefixes_as:      # matched-data control: e.g. A's intents on exactly the prefixes C could use
         keep = {json.loads(line)["prefix"] for line in open(Path(args.same_prefixes_as) / f"{split}.jsonl")}
