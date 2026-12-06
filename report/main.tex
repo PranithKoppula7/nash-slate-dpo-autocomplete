@@ -28,7 +28,6 @@
 
 \newcommand{\sr}{S-Recall@0.5}
 \newcommand{\sig}{$^{\ast}$}
-\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
 \DeclareMathOperator*{\argmax}{arg\,max}
 
 \title{Pluralistic Prefix Alignment:\\
@@ -46,21 +45,18 @@ Nash Slate Preference Optimization for Ambiguous Search Autocomplete}
 \begin{abstract}
 When a user types an ambiguous prefix like ``eclipse'', an autocomplete system has to show a small set of
 suggestions that covers the different things the user could mean. Standard preference optimization (DPO) pools
-comparisons across all users, which means the learned reward is an average over intents, and sampling four
-suggestions from the resulting policy tends to give four paraphrases of the most popular intent. We propose
-\emph{Slate-DPO}, which treats the whole four-item dropdown as a single action and builds preference pairs using set
-rewards from social choice, a utilitarian reward (the weighted sum of best matches over intents) and a Nash social
-welfare reward. Since the true intents behind a prefix are not observed in practice, we compare two ways of inferring
-them offline (clustering sampled completions, and asking an LLM to brainstorm intents) against an oracle that uses
-meanings labelled from real search traffic. We evaluate on 284 held-out ambiguous prefixes from AmazonQAC with
-position-free coverage metrics and a blind LLM judge. Slate-DPO with clustering intents raises intent coverage
-(\sr) from 0.333 for SFT to 0.406 (+0.073, a 22\% relative gain), beats pairwise BTL-DPO (+18\%), DivPO (+16\%)
-and its own reference policy (+14\%, the least robust gain), and cuts the clone rate by 30\% relative to SFT, with hyperparameters chosen
-on a separate validation split. An inference-time MMR reranker over 16 DivPO samples reaches similar
-coverage at four times the decoding cost. At a fixed number of training steps, 22\% of the preference pairs (3.2K) match
-training on all 14.2K. Brainstormed and oracle intents raise precision but not
-coverage, and the two rewards tie on ambiguous prefixes. A small reranker judge, which credits short generic suggestions, would have rated
-DivPO as tied with Slate-DPO. Code: \url{https://github.com/PranithKoppula7/nash-slate-dpo-autocomplete}.
+comparisons across all users, so the learned reward averages over intents and four sampled suggestions tend to
+paraphrase the most popular one. We propose \emph{Slate-DPO}, which treats the whole four-item dropdown as a single
+action and builds preference pairs from social-choice set rewards (utilitarian and Nash social welfare). Since true
+intents are unobserved, we infer them offline by clustering sampled completions or by LLM brainstorming, and compare
+against an oracle labelled from real search traffic. On 284 held-out ambiguous AmazonQAC prefixes, judged blind by
+an LLM, Slate-DPO with clustering intents raises intent coverage (\sr) from 0.333 for SFT to 0.406 (+22\%), beats
+BTL-DPO and DivPO by 16--18\% and its own reference policy by 14\% (the least robust gain), and cuts the clone rate
+by 30\%, with hyperparameters chosen on a validation split. Only MMR reranking of 16 DivPO samples, at a higher
+decoding cost, matches or slightly exceeds it. At matched settings, brainstormed and oracle intents raise precision
+but not coverage, the two rewards tie on ambiguous prefixes, and a small reranker judge that credits short generic
+suggestions would have rated DivPO as tied with Slate-DPO.
+Code: \url{https://github.com/PranithKoppula7/nash-slate-dpo-autocomplete}.
 \end{abstract}
 
 % =====================================================================================================
@@ -92,7 +88,7 @@ prefix's intents than pairwise baselines when the intents must be inferred witho
         two set rewards, a utilitarian reward and a Nash social welfare reward. DPO on slates needs a likelihood
         anchor (an SFT term on the chosen slate) to avoid degenerate solutions, and at a fixed number of steps 22\% of
         its pairs match the full-data result.
-  \item \textbf{Learning intents without labels.} We compare two unsupervised ways of inferring latent intents offline
+  \item \textbf{Learning intents without labels.} We compare two ways of inferring latent intents offline without intent labels
         (clustering sampled completions, and LLM intent brainstorming in the RLAIF
         style~\cite{bai2022constitutional,lee2023rlaif}) against an oracle labelled from real traffic. Clustering is
         enough: the others match its coverage and only raise precision.
@@ -231,7 +227,7 @@ the evaluation set (\S\ref{sec:data}).
 \paragraph{AmazonQAC.} We use shard 0 of AmazonQAC~\cite{everaert2024amazonqac}, which records the prefixes a
 user typed and the search they finally ran. We keep lower-cased prefixes of 3--20 characters with at least 20
 searches that strictly extend them, one vote per (session, prefix), and split prefixes 95/2.5/2.5 by a hash of
-their first four characters for train/test/eval, so that 'barb' and 'barbi' always land in the same split.
+their first four characters for train/test/eval, so that ``barb'' and ``barbi'' always land in the same split.
 
 \paragraph{Held-out evaluation set.} From the test split we sample 724 prefixes with at least 100 searches,
 stratified by length (3--5 characters: 300; 6--9: 284; 10+: 140) with a cap on prefixes per four-character
@@ -246,7 +242,7 @@ For validation, the same procedure on the dev split (no four-character group sha
 gives 750 prefixes, 282 ambiguous, used only to choose hyperparameters; its labels were not hand-checked.
 All test labels were checked by a human annotator.
 
-\paragraph{Training prefixes.} Every preference method uses the same 12{,}500 train and 500 dev prefixes,
+\paragraph{Training prefixes.} Every preference method uses the same 12{,}500 training prefixes and 500 held-out prefixes for monitoring training,
 sampled from the train split among prefixes with at least 50 searches.
 
 \subsection{Models and training}
@@ -344,10 +340,10 @@ prefixes; B (LLM intents) is 0.015 above A, not significantly, so we focus on A,
 over DivPO and $+0.050$\sig\ over its own reference policy (Table~\ref{tab:paired} in
 Appendix~\ref{app:extra} has the other metrics), and the lowest clone rate (0.219) of the fine-tuned models.
 Because the slate SFT model was distilled from SFT samples, the $+0.050$ over slate SFT isolates the preference
-step. On the validation split the same comparisons give $+0.042$ to $+0.072$, all significant. The baselines
+step. On validation these gains are $+0.042$ to $+0.072$\sig. The baselines
 are close to each other: BTL-DPO, DivPO and slate SFT all sit within 0.022 of SFT. DivPO has the highest
 precision (0.658), but the extra hits mostly land on meanings that are already covered (\S\ref{sec:mechanism}). On the full set, where most
-prefixes have one meaning, both Slate-DPO models also lead (0.702 and 0.704 vs.\ 0.677 for DivPO), so Slate-DPO
+prefixes have one meaning, both Slate-DPO models also lead the single-pass models (0.702 and 0.704 vs.\ 0.677 for DivPO), so Slate-DPO
 does not lose anything on unambiguous prefixes. A Slate-DPO model also has the highest \sr\ in every
 prefix-length bucket (Table~\ref{tab:length}, Appendix~\ref{app:extra}). The oracle (Method C) is not in the table: it has labels for only about 1K training
 prefixes, so \S\ref{sec:abc} compares it with A trained on the same prefixes.
@@ -356,10 +352,10 @@ prefixes, so \S\ref{sec:abc} compares it with A trained on the same prefixes.
 also decode SFT, BTL-DPO and DivPO with beam search (top 4 of 8 beams) and with MMR~\cite{carbonell1998mmr} over
 16 samples (relevance = sample frequency, similarity = embedding cosine, trade-off chosen on validation;
 Table~\ref{tab:decoding}). Beam search raises the clone rate (0.47--0.51), and A stays 0.05--0.08\sig\ ahead.
-MMR lifts the baselines to 0.389, 0.396 and 0.432, so A no longer leads significantly, and DivPO with MMR is
-0.026 above A (CI [$-0.001$, 0.053]); under the strict judge A leads every MMR variant by 0.014--0.026. MMR
-decodes four times as many samples and embeds them on every keystroke: Slate-DPO is the best single-pass method,
-but an inference-time reranker can match its coverage at a higher cost.
+MMR lifts the baselines to 0.389, 0.396 and 0.432: DivPO with MMR is 0.026 above A (CI [$-0.001$, 0.053]),
+and 0.052 above under the 0.6B reranker. Under the strict judge A leads every MMR variant by 0.014--0.026,
+significantly only SFT's. Slate-DPO is the best single-pass method, but MMR (tuned on SFT
+only) matches or slightly exceeds its coverage at a higher cost.
 \label{sec:decoding}
 
 
@@ -438,7 +434,7 @@ Stubs matched to an intent & \multicolumn{2}{c}{71\%} & 75\% & \multicolumn{3}{c
 \end{tabular}
 \caption{The same slates under three judges. ``$\ge$5 chars'' counts suggestions that add fewer than five characters to
 the prefix (stubs) as misses; ``strict'' counts a suggestion only if Sonnet calls it specific to one meaning.
-$^\dagger$B at the default $\beta=0.1$. Last row: share of all distinct stubs that each judge matches to some intent, over the six models shown plus
+$^\dagger$B at the default $\beta=0.1$ (.421; Table~\ref{tab:main} shows B at $\beta=0.25$, .420). Last row: share of all distinct stubs that each judge matches to some intent, over the six models shown plus
 the utilitarian, Method C and matched-A runs.}
 \label{tab:judges}
 \end{table}
@@ -471,7 +467,7 @@ which plausibly makes this failure mode of DPO more severe than for single compl
 \subsubsection{Sensitivity to \texorpdfstring{$\beta$ and $\lambda$}{beta and lambda}, and seeds}
 \label{sec:sweep}
 Around the default ($\beta=0.1$, $\lambda=1$) we try $\beta\in\{0.05,0.25\}$ and $\lambda\in\{0.5,2\}$ and pick by
-validation \sr\ (Table~\ref{tab:sweep}). All five lie within 0.015 on validation, and B's $\beta$ within 0.004;
+validation \sr\ (Table~\ref{tab:sweep}). All five lie within 0.015 on validation, and B's $\beta$ within 0.005;
 DivPO, like BTL-DPO, does best at its largest $\beta$ (0.364 at 0.5 vs.\ 0.284 at 0.05).
 
 \paragraph{Training randomness.} A second seed of the default changes \sr\ by only $+0.001$,
@@ -514,20 +510,17 @@ the majority meaning as $\beta$ shrinks. Treating the whole dropdown as the acti
 machinery: Slate-DPO builds pairs from a Nash welfare reward over intents clustered from the model's own samples,
 adds an SFT anchor, and raises intent coverage on held-out ambiguous prefixes by 14--22\% over SFT, BTL-DPO,
 DivPO and its own reference policy (the last gain is the least robust to how short suggestions are judged,
-\S\ref{sec:judges}), with far fewer clones. Only MMR reranking over four times as many samples matches its coverage. At a fixed number of steps, 22\% of its pairs match the full-data result.
+\S\ref{sec:judges}), with far fewer clones. Only MMR reranking over four times as many samples matches or slightly exceeds its coverage. At a fixed number of steps, 22\% of its pairs match the full-data result.
 
 Even oracle intents raise precision but not coverage, so the spread seems to come from training on set-level
 winners rather than from knowing the true meanings. Nash's log made little difference over a utilitarian sum, and
 reranker judges credit generic stubs, so diversity evaluations should check their judge. More broadly, pluralistic
 alignment can start from the action space: scoring the set a user sees removes the pull toward the average user
-without per-user labels. Future work could use real slate-level click feedback, adapt the slate size to how
-ambiguous a prefix is, and test larger models and other ambiguous settings such as clarifying questions in chat.
+without per-user labels. Future work could use real slate-level click feedback, adaptive slate sizes, larger models, and other
+ambiguous settings such as clarifying questions in chat.
 
-\textbf{Limitations.} We rely on one LLM judge, checked against 150 labels from one human annotator. The baselines are trained without Slate-DPO's SFT term. The second
-seed and the scaling curve cover only the default A, and the ablations use the default rather than the
-validation-chosen $\beta$. The validation labels were not hand-checked, and the evaluation labels, the judge and
-Method~C all come from Claude Sonnet, which favors C. We study one domain, one model size (1.5B) and four-item
-slates.
+\textbf{Limitations.} We rely on one LLM judge, checked against 150 labels from one human annotator. The baselines are trained without Slate-DPO's SFT term, which may account for part of its lead over them. The second seed, scaling curve and ablations use the default rather than the validation-chosen $\beta$. The validation labels were not hand-checked, and the evaluation labels, the judge and
+Method~C all come from Claude Sonnet, which favors C. We compare MMR's cost in samples, not latency. We study one domain, one model size (1.5B) and four-item slates.
 
 % =====================================================================================================
 \begin{thebibliography}{99}\small
@@ -558,7 +551,6 @@ Efficient finetuning of quantized LLMs. \emph{arXiv:2305.14314}, 2023.
 
 \bibitem{everaert2024amazonqac} Dante Everaert, Rohit Patki, Tianqi Zheng, and Christopher Potts. AmazonQAC: A
 large-scale, naturalistic query autocomplete dataset. In \emph{Proceedings of EMNLP: Industry Track}, 2024.
-% TODO: verify author list.
 
 \bibitem{ie2019slateq} Eugene Ie, Vihan Jain, Jing Wang, et al. SlateQ: A tractable decomposition for
 reinforcement learning with recommendation sets. In \emph{Proceedings of IJCAI}, 2019.

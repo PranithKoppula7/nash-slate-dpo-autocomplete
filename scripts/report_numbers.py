@@ -339,3 +339,10 @@ for name, run in DIVPO_SWEEP + B_SWEEP:
     if have(run):
         print(f"{name:<26}{mean(run, SR):>7.3f}{mean(run, PREC):>7.3f}{mean(run, 'clone_rate'):>7.3f}"
               f"   A - this {fmt(*paired(A, run, SR), ci=True)}")
+
+header("TABLE 1 ROWS for B (validation-chosen beta 0.25) and DivPO + MMR: S-R, Wtd, Worst, Prec, Clone, Valid | 0.6B S-R | all S-R")
+for name, run in [("Slate-DPO B (b=0.25)", "slate_dpo_B_nash_b0.25_sft1_ep2.5"), ("DivPO + MMR", "divpo_b0.5_mmr")]:
+    m = [mean(run, k) for k in (SR, "weighted_sat", "worst_sat", PREC, "clone_rate", "valid")]
+    rr = np.mean([x["metrics"][SR] for x in json.load(open(f"runs/{run}/scores_amazon_test_ambiguous.json"))["per_prefix"]])
+    all_sr = f"{mean(run, SR, 'amazon_test_all'):.3f}" if have(run, "amazon_test_all") else "-"
+    print(f"{name:<22}" + "".join(f"{v:>8.3f}" for v in m) + f"   | {rr:.3f} | {all_sr}")
