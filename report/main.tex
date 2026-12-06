@@ -53,7 +53,8 @@ against an oracle labelled from real search traffic. On 284 held-out ambiguous A
 an LLM, Slate-DPO with clustering intents raises intent coverage (\sr) from 0.333 for SFT to 0.406 (+22\%), beats
 BTL-DPO and DivPO by 16--18\% and its own reference policy by 14\% (the least robust gain), and cuts the clone rate
 by 30\%, with hyperparameters chosen on a validation split. Only MMR reranking of 16 DivPO samples, at a higher
-decoding cost, matches or slightly exceeds it. At matched settings, brainstormed and oracle intents raise precision
+decoding cost, matches or slightly exceeds it. At a fixed number of training steps, 22\% of the preference pairs
+match training on all of them. At matched settings, brainstormed and oracle intents raise precision
 but not coverage, the two rewards tie on ambiguous prefixes, and a small reranker judge that credits short generic
 suggestions would have rated DivPO as tied with Slate-DPO.
 Code: \url{https://github.com/PranithKoppula7/nash-slate-dpo-autocomplete}.
@@ -523,6 +524,7 @@ ambiguous settings such as clarifying questions in chat.
 Method~C all come from Claude Sonnet, which favors C. We compare MMR's cost in samples, not latency. We study one domain, one model size (1.5B) and four-item slates.
 
 % =====================================================================================================
+\clearpage
 \begin{thebibliography}{99}\small
 
 \bibitem{agrawal2009diversifying} Rakesh Agrawal, Sreenivas Gollapudi, Alan Halverson, and Samuel Ieong.
