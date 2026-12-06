@@ -14,8 +14,11 @@ cd "$(dirname "$0")/.."
 PY=${PY:-python}   # the nash-slate conda env's python (override with PY=...)
 
 SLATE_RUNS="slate_dpo_A_nash_b0.1_sft1 slate_dpo_A_nash_b0.05_sft1 slate_dpo_A_nash_b0.25_sft1
-            slate_dpo_A_nash_b0.1_sft0.5 slate_dpo_A_nash_b0.1_sft2 slate_dpo_A_nash_b0.1 slate_sft"
-SAMPLE_RUNS="dpo_btl_b0.5 dpo_btl_b0.25 dpo_btl_b0.1 dpo_btl_b0.05 sft_single divpo_b0.5"
+            slate_dpo_A_nash_b0.1_sft0.5 slate_dpo_A_nash_b0.1_sft2 slate_dpo_A_nash_b0.1 slate_sft
+            slate_dpo_B_nash_b0.05_sft1_ep2.5 slate_dpo_B_nash_b0.1_sft1_ep2.5 slate_dpo_B_nash_b0.25_sft1_ep2.5"
+# BTL and DivPO beta sweeps
+SAMPLE_RUNS="dpo_btl_b0.5 dpo_btl_b0.25 dpo_btl_b0.1 dpo_btl_b0.05 sft_single
+             divpo_b0.5 divpo_b0.25 divpo_b0.1 divpo_b0.05"
 
 slates_of () { case " $SAMPLE_RUNS " in *" $1 "*) echo "runs/$1/slates_amazon_dev_sample.jsonl";;
                                           *) echo "runs/$1/slates_amazon_dev_slate.jsonl";; esac; }
@@ -25,11 +28,13 @@ case "$1" in
 gen)
     for R in $SLATE_RUNS $SAMPLE_RUNS; do
         OUT=$(slates_of $R)
+        [ -s "runs/$R/adapter_model.safetensors" ] || { echo "skip $R (not trained)"; continue; }
         [ -s "$OUT" ] || $PY scripts/generate.py --adapter runs/$R --method $(method_of $R) \
             --eval-set data/eval/amazon_dev/candidates.jsonl --out "$OUT"
     done ;;
 score)
     for R in $SLATE_RUNS $SAMPLE_RUNS; do
+        [ -s "$(slates_of $R)" ] || { echo "skip $R (no slates)"; continue; }
         for s in all ambiguous; do
             [ -s "runs/$R/scores_amazon_dev_$s.json" ] || $PY scripts/score.py --eval-set data/eval/amazon_dev_$s.jsonl \
                 --slates "$(slates_of $R)" --out "runs/$R/scores_amazon_dev_$s.json"

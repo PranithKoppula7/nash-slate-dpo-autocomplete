@@ -107,7 +107,7 @@ python scripts/generate.py --adapter runs/sft_single --method sample --k 32 --ba
 python scripts/generate.py --adapter runs/sft_single --method sample --k 32 --batch 16 \
     --eval-set data/pool/train_prefixes.jsonl --out data/pool/train_sft_k32.jsonl
 python scripts/build_divpo_data.py pairs                           # -> data/divpo
-python scripts/dpo_train.py --data data/divpo --beta 0.5           # -> runs/divpo_b0.5
+for B in 0.5 0.25 0.1 0.05; do python scripts/dpo_train.py --data data/divpo --beta $B; done   # -> runs/divpo_b<B> (0.5 best on validation)
 ```
 
 The 32-sample SFT pool in `data/pool/` is shared by DivPO, slate SFT and Slate-DPO.
@@ -158,8 +158,10 @@ python scripts/dpo_train.py $S --data data/slate_dpo_A_nash --beta 0.1  --sft-we
 python scripts/dpo_train.py $S --data data/slate_dpo_A_nash --beta 0.1                    # runs/slate_dpo_A_nash_b0.1
 # ablations: utilitarian reward, intent sources
 python scripts/dpo_train.py $S --data data/slate_dpo_A_util --beta 0.1 --sft-weight 1
-python scripts/dpo_train.py $S --data data/slate_dpo_B_nash --beta 0.1 --sft-weight 1 --epochs 2.5 \
-    --out runs/slate_dpo_B_nash_b0.1_sft1_ep2.5
+for B in 0.05 0.1 0.25; do        # B's own beta sweep; 0.25 is best on validation (Table 1), 0.1 is the ablation default
+  python scripts/dpo_train.py $S --data data/slate_dpo_B_nash --beta $B --sft-weight 1 --epochs 2.5 \
+      --out runs/slate_dpo_B_nash_b${B}_sft1_ep2.5
+done
 python scripts/dpo_train.py $S --data data/slate_dpo_C_nash --beta 0.1 --sft-weight 1 --max-steps 150 \
     --out runs/slate_dpo_C_nash_b0.1_sft1_s150
 python scripts/dpo_train.py $S --data data/slate_dpo_A_nash_onC --beta 0.1 --sft-weight 1 --max-steps 150 \
@@ -175,6 +177,7 @@ Slate models (slate SFT, Slate-DPO) decode one slate greedily.
 ```bash
 bash scripts/run_test_eval.sh gen    2>&1 | tee logs/test_gen.log      # slates for all 724 test prefixes
 bash scripts/run_test_eval.sh rerank 2>&1 | tee logs/test_rerank.log   # Qwen3-Reranker-0.6B (all subsets) + 4B (ambiguous)
+bash scripts/run_test_eval.sh decode 2>&1 | tee logs/test_decode.log   # decoding controls: beam top-4 and MMR over 16 samples
 bash scripts/run_test_eval.sh submit                                   # Sonnet judge, ambiguous subset (Batch API)
 bash scripts/run_test_eval.sh collect
 SPLIT=amazon_test_all bash scripts/run_test_eval.sh submit             # Sonnet judge, all 724 prefixes
@@ -188,6 +191,9 @@ Outputs per run:
 - `scores_amazon_test_ambiguous_rr4b.json` (4B reranker)
 - `scores_amazon_test_<subset>_sonnet{,_strict}.json` (Sonnet judge)
 
+The decoding controls (`tab:decoding`) live in `runs/<run>_beam` and `runs/<run>_mmr` for SFT, BTL-DPO and DivPO.
+MMR is `scripts/mmr.py`, whose trade-off (0.3) was chosen on validation (step 9).
+
 Sonnet judges each distinct suggestion once, blind, and stores the verdict in `data/judge/judgments.jsonl`.
 Re-running `score` costs nothing.
 
@@ -198,13 +204,28 @@ bash scripts/run_dev_selection.sh gen   2>&1 | tee logs/dev_gen.log     # slates
 bash scripts/run_dev_selection.sh score 2>&1 | tee logs/dev_score.log
 DEV_RUNS="slate_dpo_A_nash_b0.1_sft1 slate_dpo_A_nash_b0.05_sft1 slate_dpo_A_nash_b0.25_sft1 slate_dpo_A_nash_b0.1_sft0.5
           slate_dpo_A_nash_b0.1_sft2 slate_dpo_A_nash_b0.1 slate_sft
-          dpo_btl_b0.5 dpo_btl_b0.25 dpo_btl_b0.1 dpo_btl_b0.05 sft_single divpo_b0.5"   # as in run_dev_selection.sh
+          slate_dpo_B_nash_b0.05_sft1_ep2.5 slate_dpo_B_nash_b0.1_sft1_ep2.5 slate_dpo_B_nash_b0.25_sft1_ep2.5
+          dpo_btl_b0.5 dpo_btl_b0.25 dpo_btl_b0.1 dpo_btl_b0.05 sft_single
+          divpo_b0.5 divpo_b0.25 divpo_b0.1 divpo_b0.05"   # as in run_dev_selection.sh
 for S in amazon_dev_ambiguous amazon_dev_all; do
   python scripts/llm_judge.py submit  --split $S --runs $DEV_RUNS
   python scripts/llm_judge.py collect --wait
   python scripts/llm_judge.py score   --split $S --runs $DEV_RUNS
 done
 # selection rule (fixed in advance): highest validation S-Recall on amazon_dev_ambiguous; report_numbers.py prints it
+
+# MMR trade-off: 16 SFT samples on the validation prefixes, MMR at four values, judged like the runs above
+python scripts/generate.py --adapter runs/sft_single --method sample --k 16 --batch 16 \
+    --eval-set data/eval/amazon_dev/candidates.jsonl --out runs/sft_single/samples16_amazon_dev.jsonl
+for L in 0.3 0.5 0.7 0.9; do
+  mkdir -p runs/sft_single_mmr_l$L
+  python scripts/mmr.py --lam $L --samples runs/sft_single/samples16_amazon_dev.jsonl --out runs/sft_single_mmr_l$L/slates_amazon_dev_mmr.jsonl
+  python scripts/score.py --eval-set data/eval/amazon_dev_ambiguous.jsonl --slates runs/sft_single_mmr_l$L/slates_amazon_dev_mmr.jsonl \
+      --out runs/sft_single_mmr_l$L/scores_amazon_dev_ambiguous.json
+done
+python scripts/llm_judge.py submit --split amazon_dev_ambiguous --runs sft_single_mmr_l0.3 sft_single_mmr_l0.5 sft_single_mmr_l0.7 sft_single_mmr_l0.9
+python scripts/llm_judge.py collect --wait
+python scripts/llm_judge.py score  --split amazon_dev_ambiguous --runs sft_single_mmr_l0.3 sft_single_mmr_l0.5 sft_single_mmr_l0.7 sft_single_mmr_l0.9
 
 python scripts/subset_pairs.py --data data/slate_dpo_A_nash --sizes 1000 2000 4000
 bash scripts/run_scaling.sh 2>&1 | tee logs/scaling.log                 # trains, generates, scores 6 runs
@@ -250,12 +271,14 @@ cd report && tectonic -X compile main.tex  # or: pdflatex main && pdflatex main
 | Human check (agreement, κ) | `human_sample.py`, `human_eval.py` | `data/judge/human_labels_<who>.jsonl` |
 | Sensitivity sweep table incl. validation column, second seed | `report_numbers.py` | step 7 runs, step 9 validation scores |
 | Intent-source (A/B/C) table, Nash vs. util | `report_numbers.py` | ablation runs |
-| Figure 1 (data scaling) | `report_numbers.py` → `report/figs/scaling_sonnet.dat`, drawn by `report/figs/scaling.tex` | step 9 |
+| Figure 1 (data scaling, appendix) | `report_numbers.py` → `report/figs/scaling_sonnet.dat`, drawn by `report/figs/scaling.tex` | step 9 |
 | Figure 2 (training curves) | `training_curves.py` → `report/figs/curves/*.dat`, drawn by `report/figs/training_curves.tex` | `runs/*/checkpoint-*/trainer_state.json` |
+| Decoding controls (beam, MMR), DivPO and B β selection; MMR row of Table 1 | `report_numbers.py` (FAIRNESS CONTROLS sections) | `runs/<run>_{beam,mmr}`, step 9 validation scores |
 | Data statistics (eval set, pair counts) | printed by `build_eval_set.py export` and `build_slate_dpo_data.py` | |
 
 `report_numbers.py` prints one section per result: MAIN, PAIRED, S-R BY PREFIX LENGTH, BTL SWEEP, MECHANISM,
-SLATE-DPO SWEEP, NASH vs UTIL, A vs B vs C, SECOND SEED, DATA SCALING and DEV SELECTION. Its saved output is
+SLATE-DPO SWEEP, NASH vs UTIL, A vs B vs C, SECOND SEED, DATA SCALING, DEV SELECTION, DECODING CONTROLS and
+the validation and test results for the DivPO and B β sweeps. The Table 1 row for B (β = 0.25) is in the last section. Its saved output is
 `runs/report_numbers_sonnet.txt`. `--suffix ""` gives the same numbers under the 0.6B reranker.
 
 ## Notes

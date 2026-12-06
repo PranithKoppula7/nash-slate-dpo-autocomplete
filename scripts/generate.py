@@ -6,6 +6,9 @@ Methods
              from the "Complete the search query" prompt. This is where clone collapse shows up.
     slate    slate model (Slate-DPO, slate SFT): decode once from the "Suggest 4 completions"
              prompt and split the answer into lines.
+    beam     single-item model, deterministic: beam search (--beams) on the single-item prompt, the top --k
+             beams are the slate. A decoding control for "sample": no T=1 noise, but nothing pushes the beams
+             apart either. (For MMR over --k 16 samples, see mmr.py.)
 
 Input   --eval-set jsonl with a "prefix" field (same file score.py uses)
 Output  jsonl, one line per prefix:
@@ -40,7 +43,8 @@ p = argparse.ArgumentParser()
 p.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct")
 p.add_argument("--adapter", default=None)                 # LoRA folder (a run dir or a checkpoint-N dir)
 p.add_argument("--eval-set", required=True)
-p.add_argument("--method", choices=["sample", "slate"], required=True)
+p.add_argument("--method", choices=["sample", "slate", "beam"], required=True)
+p.add_argument("--beams", type=int, default=8)            # beam: beam width (top --k beams are kept)
 p.add_argument("--k", type=int, default=SLATE_SIZE)
 p.add_argument("--temperature", type=float, default=1.0)  # 1.0 = sample from the model's actual distribution
 p.add_argument("--top-p", type=float, default=1.0)
@@ -97,7 +101,7 @@ model.eval()
 
 def prompt_text(prefix):
     """The chat-formatted prompt string for a prefix (single-item or slate prompt, per --method)."""
-    messages = single_prompt(prefix) if args.method == "sample" else slate_prompt(prefix, args.k)
+    messages = slate_prompt(prefix, args.k) if args.method == "slate" else single_prompt(prefix)
     return tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
 
 
@@ -113,8 +117,8 @@ def clean(line):
 
 def to_slate(texts):
     """Decoded outputs for one prefix -> a list of at most k suggestions (first line of each sample, or slate lines)."""
-    if args.method == "sample":
-        items = [clean(t.split("\n")[0]) for t in texts]      # one completion per sample
+    if args.method != "slate":
+        items = [clean(t.split("\n")[0]) for t in texts]      # one completion per sample / beam
     else:
         items = [clean(line) for line in texts[0].split("\n") if line.strip()]
     return items[:args.k]
@@ -124,11 +128,14 @@ def to_slate(texts):
 # 6. Generate
 #    sample: each prompt is repeated k times (num_return_sequences) with sampling on.
 #    slate:  one greedy decode per prompt.
+#    beam:   beam search, the top k beams of each prompt.
 # ---------------------------------------------------------------------------
 
 if args.method == "sample":
     gen_kwargs = dict(do_sample=True, temperature=args.temperature, top_p=args.top_p,
                       num_return_sequences=args.k, max_new_tokens=32)
+elif args.method == "beam":
+    gen_kwargs = dict(do_sample=False, num_beams=args.beams, num_return_sequences=args.k, max_new_tokens=32)
 else:
     gen_kwargs = dict(do_sample=False, num_return_sequences=1, max_new_tokens=32 * args.k)
 

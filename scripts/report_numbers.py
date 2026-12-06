@@ -302,3 +302,40 @@ for name, run in BTL_SWEEP[1:]:
     print(f"BTL {name:<24}{mean(run, SR, 'amazon_dev_ambiguous'):>8.3f}")
 print("dev replication, A minus: " + "  ".join(f"{n} {fmt(*paired(A, r, SR, 'amazon_dev_ambiguous'), ci=True)}"
                                              for n, r in [("SFT", SFT), ("BTL", BTL), ("DivPO", DIVPO), ("slate SFT", SLATE_SFT)]))
+
+
+# ---------------------------------------------------------------------------
+# 13. Fairness controls (reviewer checks): decoding controls for the single-item baselines, DivPO beta sweep,
+#     and Method B at its own validation-chosen beta.
+#     Runs whose score files do not exist yet are skipped.
+# ---------------------------------------------------------------------------
+
+from pathlib import Path as _P
+
+
+def have(run, split="amazon_test_ambiguous"):
+    return _P(f"runs/{run}/scores_{split}{args.suffix}.json").exists()
+
+
+header("DECODING CONTROLS (test ambiguous): S-R, Prec, Clone | A minus this (S-R, CI) | S-R all")
+for base in (SFT, BTL, DIVPO):
+    for v, run in (("sample 4", base), ("beam top-4", f"{base}_beam"), ("MMR 16->4", f"{base}_mmr")):
+        if not have(run):
+            continue
+        all_sr = f"{mean(run, SR, 'amazon_test_all'):.3f}" if have(run, "amazon_test_all") else "  -  "
+        print(f"{base:<14}{v:<12}{mean(run, SR):>7.3f}{mean(run, PREC):>7.3f}{mean(run, 'clone_rate'):>7.3f}"
+              f"   A - this {fmt(*paired(A, run, SR), ci=True)}   all {all_sr}")
+
+header("DEV SELECTION, baselines and B (amazon_dev_ambiguous S-R)")
+DIVPO_SWEEP = [(f"DivPO b={b}", f"divpo_b{b}") for b in ("0.5", "0.25", "0.1", "0.05")]
+B_SWEEP = [(f"B b={b}", f"slate_dpo_B_nash_b{b}_sft1_ep2.5") for b in ("0.05", "0.1", "0.25")]
+MMR_DEV = [(f"SFT MMR lam={l}", f"sft_single_mmr_l{l}") for l in ("0.3", "0.5", "0.7", "0.9")]
+for name, run in DIVPO_SWEEP + B_SWEEP + MMR_DEV + [("BTL b=0.5", BTL), ("SFT", SFT)]:
+    if have(run, "amazon_dev_ambiguous"):
+        print(f"{name:<26}{mean(run, SR, 'amazon_dev_ambiguous'):>8.3f}")
+
+header("TEST, new baselines and B (ambiguous): S-R, Prec, Clone, Valid | A minus this (S-R, CI)")
+for name, run in DIVPO_SWEEP + B_SWEEP:
+    if have(run):
+        print(f"{name:<26}{mean(run, SR):>7.3f}{mean(run, PREC):>7.3f}{mean(run, 'clone_rate'):>7.3f}"
+              f"   A - this {fmt(*paired(A, run, SR), ci=True)}")
