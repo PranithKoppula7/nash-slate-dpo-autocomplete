@@ -241,33 +241,33 @@ All test labels were checked by a human annotator.
 sampled from the train split among prefixes with at least 50 searches.
 
 \subsection{Models and training}
-All models are Qwen2.5-1.5B-Instruct~\cite{qwen2025qwen25} with 4-bit QLoRA~\cite{dettmers2023qlora} (LoRA rank 16,
-$\alpha=32$, all linear layers, bf16 compute), trained with TRL on one 16\,GB RTX 4080.
+All models fine-tune Qwen2.5-1.5B-Instruct~\cite{qwen2025qwen25} with 4-bit QLoRA~\cite{dettmers2023qlora} (LoRA
+rank 16, $\alpha=32$ on all linear layers, bf16 compute) using TRL on a single 16\,GB RTX 4080.
 
-\paragraph{Single-item SFT.} 500K (prefix, search) examples, 20 per prefix for 25K training prefixes, each
-search drawn in proportion to its count. One epoch, batch 64, learning rate $2\times10^{-4}$, cosine schedule.
+\paragraph{Supervised fine-tuning.} The single-item SFT model is trained for one epoch on 500K (prefix, search)
+examples, 20 for each of 25K training prefixes, with each search drawn in proportion to its count (batch 64,
+learning rate $2\times10^{-4}$, cosine schedule). The slate SFT model continues from this adapter for one epoch on
+100K self-distilled slates, made by cutting each prefix's 32-sample pool into eight slates (learning rate $10^{-4}$).
 
-\paragraph{Slate SFT ($\pi_{\text{ref}}$ of Slate-DPO).} Continues the SFT adapter on 100K self-distilled slates
-(the 32-sample pool cut into 8 slates per prefix) for one epoch, learning rate $10^{-4}$.
-
-\paragraph{Preference training.} Every DPO variant uses batch 32 pairs, learning rate $5\times10^{-5}$
-($5\times10^{-6}$ did not learn with LoRA), a cosine schedule with 10\% warm-up, and $\pi_{\text{ref}}$ equal to the
-model it starts from. Slate-DPO's $\beta$, $\lambda$ and BTL-DPO's $\beta$ are chosen on the validation split
-(\S\ref{sec:sweep}): the main results use $\beta=0.05$, $\lambda=1$; ablations use the a-priori default $\beta=0.1$,
-$\lambda=1$.
+\paragraph{Preference training.} All DPO variants use batches of 32 pairs and a learning rate of $5\times10^{-5}$
+with a cosine schedule and 10\% warm-up; at $5\times10^{-6}$ the LoRA models did not learn. The reference policy
+$\pi_{\text{ref}}$ is the model each variant starts from: the single-item SFT model for BTL-DPO and DivPO, and the
+slate SFT model for Slate-DPO. Hyperparameters are chosen on the validation split (\S\ref{sec:sweep}): the main
+results use $\beta=0.05$, $\lambda=1$ for Slate-DPO and $\beta=0.5$ for BTL-DPO, while the ablations use the
+a-priori default $\beta=0.1$, $\lambda=1$.
 
 \paragraph{Baselines.}
 \begin{itemize}[leftmargin=*,itemsep=1pt]
-  \item \textbf{Base}: Qwen2.5-1.5B-Instruct, prompted, four samples.
-  \item \textbf{SFT + sample 4}: the single-item SFT model, four independent samples at $T=1$.
-  \item \textbf{BTL-DPO + sample 4}, $\beta\in\{0.5,0.25,0.1,0.05\}$ (0.5 best on validation): 50K pairs of logged searches, labels sampled
-        from Bradley--Terry with reward $\log(\text{count})$, i.e.\ a shopper drawn from everyone who typed $x$
-        picks $y_i$ with probability $c_i/(c_i+c_j)$, the population-averaged comparison of
-        \S\ref{sec:collapse-theory}.
-  \item \textbf{DivPO + sample 4}~\cite{lanchantin2025diverse}, $\beta=0.5$ (as BTL): from the same SFT pool, chosen = most
-        diverse sample in the top 30\% of reward (max cosine to a logged search), rejected = least diverse in the
-        bottom 30\%. 42K pairs.
-  \item \textbf{Slate SFT}: one greedy slate from $\pi_{\text{ref}}$, the direct control for Slate-DPO.
+  \item \textbf{Base}: Qwen2.5-1.5B-Instruct prompted for completions and sampled four times.
+  \item \textbf{SFT + sample 4}: four independent samples at $T=1$ from the single-item SFT model.
+  \item \textbf{BTL-DPO + sample 4} ($\beta\in\{0.5,0.25,0.1,0.05\}$, 0.5 best on validation) trains on 50K pairs
+        of logged searches. Labels are sampled from a Bradley--Terry model with reward $\log(\text{count})$, so a
+        shopper drawn from everyone who typed $x$ prefers $y_i$ with probability $c_i/(c_i+c_j)$, the
+        population-averaged comparison of \S\ref{sec:collapse-theory}.
+  \item \textbf{DivPO + sample 4}~\cite{lanchantin2025diverse} ($\beta=0.5$, as for BTL) builds 42K pairs from the
+        same SFT pool: the chosen response is the most diverse sample in the top 30\% by reward (maximum cosine to a
+        logged search), and the rejected one is the least diverse in the bottom 30\%.
+  \item \textbf{Slate SFT}: one greedy slate from Slate-DPO's reference policy, the direct control for Slate-DPO.
 \end{itemize}
 Slate-DPO~A trains on 14.2K pairs from 8.9K prefixes for 443 steps, against 50K pairs (1{,}563 steps) for
 BTL-DPO and 42K (1{,}315 steps) for DivPO; Table~\ref{tab:pairs} (Appendix~\ref{app:extra}) lists every
@@ -290,7 +290,7 @@ suggestion (our main metric); \textbf{weighted coverage}, $\sum_m w_m u_m$, whic
 \textbf{all covered}, whether every intent is covered ($\min_m u_m$); \textbf{Precision}, the fraction of
 suggestions that serve some intent; \textbf{clone rate}, the fraction of pairs of valid suggestions that serve the same intent;
 and \textbf{valid}, the fraction of suggestions that extend the prefix. Differences come with 95\% paired bootstrap
-intervals over prefixes ($^{\ast}$: excludes 0). Single-item models are sampled four times at $T=1$; slate models
+intervals over prefixes ($^{\ast}$: the interval excludes 0; unstarred differences are not significant). Single-item models are sampled four times at $T=1$; slate models
 decode one slate greedily.
 
 % =====================================================================================================
@@ -329,8 +329,8 @@ gives the same ranking (A: .416, B: .434, slate SFT: .366, DivPO: .362, SFT: .34
 
 Table~\ref{tab:main} gives the main comparison. Fine-tuning matters most: the base model mostly answers in
 chat style (20\% valid). Among fine-tuned models, Slate-DPO~A (clustering intents) has the highest coverage on ambiguous prefixes,
-with \sr\ $+0.073$ over SFT (95\% CI [0.047, 0.100]), $+0.061$ [0.035, 0.087] over the best BTL-DPO, $+0.057$
-[0.030, 0.084] over DivPO and $+0.050$ [0.031, 0.070] over its own reference policy (Table~\ref{tab:paired} in
+with \sr\ $+0.073$ over SFT (95\% CI [0.047, 0.100]), $+0.061$\sig\ over the best BTL-DPO, $+0.057$\sig\
+over DivPO and $+0.050$\sig\ over its own reference policy (Table~\ref{tab:paired} in
 Appendix~\ref{app:extra} has the other metrics), and the lowest clone rate (0.219) of the fine-tuned models.
 Because the slate SFT model was distilled from SFT samples, the $+0.050$ over slate SFT isolates the preference
 step. On the validation split the same comparisons give $+0.042$ to $+0.072$, all significant. The baselines
@@ -348,11 +348,11 @@ prefixes, so \S\ref{sec:abc} compares it with A trained on the same prefixes.
 
 Table~\ref{tab:btl} (Appendix~\ref{app:extra}) reproduces the collapse predicted in \S\ref{sec:collapse-theory}. As $\beta$ goes from
 0.5 to 0.05, the clone rate (computed over valid suggestions only) rises monotonically from 0.346 to 0.498 and
-\sr\ falls by 0.107 (95\% CI [0.080, 0.134]). Head queries repeat within a slate (``tv stand'' four times),
+\sr\ falls by 0.107\sig. Head queries repeat within a slate (``tv stand'' four times),
 strings get shorter, and at $\beta\le0.1$ the model drifts off the prefix (``kosm'' $\to$ ``kosher salt'').
 The learned reward is the same at every $\beta$ (dev accuracy 0.65--0.68); only the size of the policy shift
 changes, roughly as $1/\beta$. The best setting ($\beta=0.5$) is not significantly different from SFT
-(\sr\ $+0.012$, CI [$-0.011$, 0.035]).
+(\sr\ $+0.012$).
 
 \subsection{How the gains arise: spread vs.\ hits}
 \label{sec:mechanism}
@@ -451,12 +451,12 @@ which plausibly makes this failure mode of DPO more severe than for single compl
 Around the default ($\beta=0.1$, $\lambda=1$) we try $\beta\in\{0.05,0.25\}$ and $\lambda\in\{0.5,2\}$ and pick by
 validation \sr\ (Table~\ref{tab:sweep}). All five lie within 0.015 on validation. 
 
-\paragraph{Training randomness.} A second seed of the default changes \sr\ by $+0.001$ (CI [$-0.012$, 0.015]),
+\paragraph{Training randomness.} A second seed of the default changes \sr\ by only $+0.001$,
 and its gains over DivPO and slate SFT reproduce.
 
 \subsubsection{Nash vs.\ utilitarian reward}
 At the default $\beta$, $\lambda$ and the same number of pairs (14.2K), the utilitarian reward ties Nash
-(\sr\ 0.417 vs.\ 0.422, CI of the difference [$-0.019$, 0.009]), also on the smallest-weight intents. The two
+(\sr\ 0.417 vs.\ 0.422), also on the smallest-weight intents. The two
 objectives pick different winning slates on only 33\% of training prefixes, so we find no sign that Nash's log helps
 minority meanings in practice.
 
@@ -466,9 +466,9 @@ minority meanings in practice.
 
 Table~\ref{tab:abc} (Appendix~\ref{app:extra}) compares the three intent sources, all at the default $\beta$,
 $\lambda$. LLM-brainstormed intents (B) reach exactly A's
-coverage (\sr\ difference $-0.000$, CI [$-0.020$, 0.020]) from fewer than half as many prefixes, with higher
+coverage (\sr\ difference $-0.000$) from fewer than half as many prefixes, with higher
 precision and more clones. Oracle meanings labelled from real traffic (C), compared against A on the same
-prefixes, behave the same way: coverage is tied ($+0.011$, CI [$-0.008$, 0.030]) and precision rises
+prefixes, behave the same way: coverage is tied ($+0.011$) and precision rises
 ($+0.032$\sig). On the full 724-prefix set, C again only improves precision over the matched A ($+0.031$\sig).
 
 Richer intents put more suggestions on a real meaning but do not cover more meanings; the spread seems to come
@@ -488,7 +488,7 @@ the full-data point. Gray: baselines at their own pair counts, and slate SFT ($\
 \end{figure}
 We train A on nested random subsets of its prefixes (1K, 2K and 4K of 8{,}936; 1.6K, 3.2K and 6.3K pairs), each
 for one epoch and for the full run's 443 steps (Figure~\ref{fig:scaling}). At fixed compute the curve is flat from 2K prefixes on: 3.2K pairs (22\% of the data)
-give \sr\ 0.417, tied with the full run ($-0.005$, CI [$-0.020$, 0.011]), and 6.3K pairs match it exactly. Even
+give \sr\ 0.417, tied with the full run ($-0.005$), and 6.3K pairs match it exactly. Even
 1.6K pairs, about nine passes over 1K prefixes, give 0.398, $0.049$\sig\ above DivPO, which uses 26 times as many
 pairs. With one epoch, 1K and 2K prefixes (50 and 99 steps) stay near $\pi_{\text{ref}}$, so with few pairs the
 number of steps limits the result more than the number of pairs. The strict judge agrees; under the 0.6B reranker
@@ -598,8 +598,7 @@ slate recommendation and the AmazonQAC data. On bias: Claude Sonnet both labelle
 by hand, measured judge agreement on 150 human-labelled suggestions, and reported two independent reranker judges.
 I also state that Sonnet favours Method~C and that small rerankers over-credit generic stubs. On inaccuracies: every
 number is regenerated by one script from saved outputs, with paired bootstrap intervals. I retrained the default model with a second seed. When I noticed that $\beta$ and
-$\lambda$ had been picked on the test set, I built a separate validation set, re-selected on it, and reported
-the resulting drop in the headline.
+$\lambda$ had been picked on the test set, I built a separate validation set, re-selected on it, and reported the accurate test metrics. 
 
 \paragraph{Reflection on using AI tools.}
 I used Gemini Argon to plan the project: scoping the idea, choosing baselines and ordering experiments. I used
